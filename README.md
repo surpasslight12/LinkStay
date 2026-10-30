@@ -256,6 +256,52 @@ tests/
 
 ## 排障
 
+### `Start request repeated too quickly`
+
+这条 systemd 消息只是限流结果，不是根因。先查看第一条失败日志：
+
+```bash
+systemctl status --no-pager linkstay
+journalctl -u linkstay -b --no-pager -n 100
+systemctl cat linkstay
+```
+
+常见原因：
+
+1. **旧 unit 或旧 `/etc/linkstay.conf` 使用裸时长数字**。当前版本要求
+   `LINKSTAY_INTERVAL=10s`、`LINKSTAY_TIMEOUT=3000ms`；旧值 `10`/`3000`
+   会报 `Invalid value ... suffix`。修正配置后执行：
+
+   ```bash
+   sudo systemctl reset-failed linkstay
+   sudo systemctl start linkstay
+   ```
+
+2. **unit 未随新版本更新**。重新安装 unit：
+
+   ```bash
+   sudo make install
+   sudo systemctl daemon-reload
+   sudo systemctl reset-failed linkstay
+   sudo systemctl start linkstay
+   ```
+
+   `make install` 会保留已有 `/etc/linkstay.conf`，所以第 1 条仍需手动检查。
+
+3. **`ExecStart` 指向的二进制不存在或不可执行**。检查：
+
+   ```bash
+   test -x /usr/local/bin/linkstay && echo ok
+   systemctl cat linkstay | grep ExecStart
+   ```
+
+4. **raw ICMP 权限不足**（尤其是 LXC/容器）：日志会显示
+   `Cannot create ICMP socket ... Operation not permitted`。需要在 PVE 宿主机
+   运行，或为容器配置 `CAP_NET_RAW`。
+
+5. **不是由 systemd 启动或通知通道不可用**：日志会显示
+   `NOTIFY_SOCKET is not set` / `Cannot connect to NOTIFY_SOCKET`。
+
 ### `NOTIFY_SOCKET is not set`
 
 说明进程不是由 systemd 启动的。使用：
