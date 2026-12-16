@@ -39,7 +39,7 @@ make sanitize-test   # ASan+UBSan unit + shell suites
 make check           # runs test + lint + shellcheck + sanitize-test
 ```
 
-`tests/unit.c` currently runs 147 assertions over `base`/`addr`/`log`/`loop`/
+`tests/unit.c` currently runs 150 assertions over `base`/`addr`/`log`/`loop`/
 `stats` and the environment-only `config` resolver. Live ICMP tests are skipped
 when the binary lacks `CAP_NET_RAW`.
 
@@ -208,11 +208,12 @@ layer 3  app                                     (all of the above; main)
   dependencies and no I/O beyond the clock.
 - `src/log.h` / `src/log.c` — `ls_log_t`, level filtering, and the only stderr
   writer. It knows nothing about probes, addresses, or configuration.
-- `src/addr.h` / `src/addr.c` — IPv4/IPv6 literal classification and
-  conversion, including the DNS-disabled rule. It does not open sockets.
+- `src/addr.h` / `src/addr.c` — IPv4/IPv6 literal parsing, including the
+  DNS-disabled rule. It is called once by `config.c` and opens no sockets.
 - `src/config.h` / `src/config.c` — `ls_config_t`, the `ENV_SPECS` table,
-  defaults/env resolution, and cross-field validation. It does not touch
-  sockets, timers, the loop, or ICMP.
+  defaults/env resolution, one-time target parsing, and cross-field
+  validation. It stores the resolved target sockaddr but does not open
+  sockets or touch timers, the loop, or ICMP.
 - `src/loop.h` / `src/loop.c` — `poll(2)`, fixed fd slots, absolute-deadline
   timers, and the signalfd channel. It knows no probe or ICMP policy.
 - `src/icmp.h` / `src/icmp.c` — raw socket, best-effort BPF filter, echo
@@ -224,7 +225,7 @@ layer 3  app                                     (all of the above; main)
   aggregates, and uptime. It knows no probes, sockets, timers, or config.
 - `src/app.c` — process entry, `app_t`, probe lifecycle, threshold action,
   startup/shutdown banners, and message policy. It owns the top of the stack
-  and includes all lower modules.
+  and sits above all lower modules.
 
 Rules:
 
@@ -232,10 +233,10 @@ Rules:
   (e.g. `icmp.c` must not call into `app.c`).
 - Shared enums/constants/structs live in the header of the module that owns
   them. Private helper types stay in the `.c` file.
-- A rule that two modules would otherwise re-implement gets one owner: address
-  literals in `addr`, output in `log`, the systemd channel in `notify`, probe
-  counters in `stats`. If you need the same knowledge in two places, move it
-  down instead of copying it.
+- A rule that two modules would otherwise re-implement gets one owner: target
+  literal parsing in `addr`, output in `log`, the systemd channel in `notify`,
+  and probe counters in `stats`. If you need the same knowledge in two places,
+  move it down instead of copying it.
 - Test-only or debug-only accessors are not added to headers; use the existing
   debug logging instead.
 - Add a new module only for a genuinely new mechanism (a transport, an

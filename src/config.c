@@ -258,15 +258,14 @@ static bool systemd_runtime_available(void) {
          S_ISDIR(runtime_dir_stat.st_mode);
 }
 
-static bool validate(const ls_config_t *config, ls_err_t *err) {
+static bool validate(ls_config_t *config, ls_err_t *err) {
   if (config->target[0] == '\0') {
     return ls_err_set(err, "Target host cannot be empty");
   }
-  /* Literal syntax is owned by addr.c; the failure message stays here because
-   * this is the layer that documents the DNS-disabled contract. */
-  if (!ls_addr_is_literal(config->target)) {
-    return ls_err_set(
-        err, "Target must be a valid IPv4 or IPv6 address (DNS is disabled)");
+  config->target_addr_len = sizeof(config->target_addr);
+  if (!ls_addr_parse(config->target, &config->target_addr,
+                     &config->target_addr_len, err)) {
+    return false;
   }
 
   /* Both durations are already in milliseconds; no overflow possible. */

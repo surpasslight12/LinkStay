@@ -35,7 +35,7 @@
 - **延迟启动**：首次探测前可等待一段时间，unit 默认 30s，便于等待链路稳定。
 - **真实关机**：unit 默认 `LINKSTAY_POWEROFF=true`；改为 `false` 可走
   dry-run。
-- **小体积**：LTO 构建，stripped 二进制约 34 KiB。
+- **小体积**：LTO 构建，stripped 二进制约 38 KiB。
 - **沙箱**：systemd unit 限制 capability、文件系统、地址族与系统调用。
 
 ## 构建与安装
@@ -205,7 +205,7 @@ unit 通过 `EnvironmentFile=-/etc/linkstay.conf` 读取配置；如修改 unit 
 ## 测试
 
 ```bash
-make unit-test      # 147 项单元断言
+make unit-test      # 150 项单元断言
 make test           # 单元 + shell（43 项通过、1 项实网跳过）
 make check          # test + lint + shellcheck + sanitize-test
 ```
@@ -235,8 +235,8 @@ README.md               # 使用说明与行为契约
 src/
 ├── base.h / base.c     # 错误类型、单调时钟、饱和运算、时长格式化
 ├── log.h / log.c       # journald 友好的分级 stderr 日志
-├── addr.h / addr.c     # IPv4/IPv6 字面量解析
-├── config.h / config.c # 默认值 + LINKSTAY_* 环境变量 + 校验
+├── addr.h / addr.c     # IPv4/IPv6 字面量解析（配置阶段解析为 sockaddr）
+├── config.h / config.c # 默认值 + LINKSTAY_* + 目标解析 + 校验
 ├── loop.h / loop.c     # poll(2)、绝对 deadline 定时器、signalfd
 ├── icmp.h / icmp.c     # raw ICMP、BPF、校验和、回包匹配
 ├── notify.h / notify.c # 必需的 sd_notify 通道

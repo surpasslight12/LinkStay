@@ -143,12 +143,6 @@ static void test_addr_parse(void) {
   const struct sockaddr_in6 *addr6 = (const struct sockaddr_in6 *)&addr;
   CHECK(IN6_IS_ADDR_LOOPBACK(&addr6->sin6_addr));
 
-  CHECK(ls_addr_is_literal("1.1.1.1"));
-  CHECK(ls_addr_is_literal("2606:4700:4700::1111"));
-  CHECK(!ls_addr_is_literal("example.com"));
-  CHECK(!ls_addr_is_literal(""));
-  CHECK(!ls_addr_is_literal(nullptr));
-
   err = (ls_err_t){};
   CHECK(!ls_addr_parse("example.com", &addr, &len, &err));
   CHECK(strstr(err.msg, "DNS disabled") != nullptr);
@@ -231,6 +225,8 @@ static void test_config_defaults(void) {
 
   CHECK(resolve_config(&config, &err));
   CHECK_STR(config.target, "1.1.1.1");
+  CHECK(config.target_addr.ss_family == AF_INET);
+  CHECK(config.target_addr_len == (socklen_t)sizeof(struct sockaddr_in));
   CHECK(config.interval_ms == UINT64_C(10000));
   CHECK(config.fail_threshold == 5);
   CHECK(config.timeout_ms == UINT64_C(3000));
@@ -254,12 +250,28 @@ static void test_config_env(void) {
 
   CHECK(resolve_config(&config, &err));
   CHECK_STR(config.target, "8.8.8.8");
+  CHECK(config.target_addr.ss_family == AF_INET);
+  CHECK(config.target_addr_len == (socklen_t)sizeof(struct sockaddr_in));
   CHECK(config.interval_ms == UINT64_C(5000));
   CHECK(config.fail_threshold == 4);
   CHECK(config.timeout_ms == UINT64_C(400));
   CHECK(config.start_delay_ms == UINT64_C(5000));
   CHECK(!config.poweroff);
   CHECK(config.log_level == LS_LOG_WARN);
+}
+
+static void test_config_ipv6_target(void) {
+  reset_config_env();
+  set_config_env("LINKSTAY_TARGET", "::1");
+  ls_config_t config;
+  ls_err_t err = {};
+
+  CHECK(resolve_config(&config, &err));
+  CHECK(config.target_addr.ss_family == AF_INET6);
+  CHECK(config.target_addr_len == (socklen_t)sizeof(struct sockaddr_in6));
+  const struct sockaddr_in6 *addr6 =
+      (const struct sockaddr_in6 *)&config.target_addr;
+  CHECK(IN6_IS_ADDR_LOOPBACK(&addr6->sin6_addr));
 }
 
 static void test_config_duration_suffixes(void) {
@@ -413,6 +425,7 @@ int main(void) {
   test_timer_helpers();
   test_config_defaults();
   test_config_env();
+  test_config_ipv6_target();
   test_config_duration_suffixes();
   test_config_invalid_values();
   test_config_validation();

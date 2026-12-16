@@ -1,6 +1,6 @@
 /*
- * addr.c — IPv4/IPv6 literal parsing shared by configuration validation and
- * transport. No sockets are opened here; only inet_pton() is used.
+ * addr.c — IPv4/IPv6 literal parsing for target configuration. No sockets are
+ * opened here; only inet_pton() is used.
  */
 
 #include "addr.h"
@@ -37,12 +37,7 @@ bool ls_addr_parse(const char *restrict text,
   } else if (strchr(text, '.') != nullptr) {
     hint = " (looks like an IPv4 literal but parsing failed)";
   }
-  return ls_err_set(err, "Invalid IPv4/IPv6 address (DNS disabled): %s%s",
-                    text, hint);
-}
-
-bool ls_addr_is_literal(const char *restrict text) {
-  struct sockaddr_storage scratch;
-  socklen_t scratch_len = 0;
-  return ls_addr_parse(text, &scratch, &scratch_len, nullptr);
+  return ls_err_set(
+      err, "Target must be a valid IPv4 or IPv6 address (DNS disabled): %s%s",
+      text, hint);
 }

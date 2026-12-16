@@ -4,11 +4,10 @@
  *
  * Sections are ordered so every helper is defined before its first use: no
  * forward declarations are needed. Everything here is private except main().
- * Mechanisms live in their own modules (addr/log/notify/icmp/loop/stats);
+ * Mechanisms live in their own modules (config/log/notify/icmp/loop/stats);
  * this file owns policy and orchestration.
  */
 
-#include "addr.h"
 #include "base.h"
 #include "config.h"
 #include "icmp.h"
@@ -67,8 +66,6 @@ typedef struct {
   ls_icmp_t icmp;
   ls_notify_t notify;
 
-  struct sockaddr_storage dest;
-  socklen_t dest_len;
   uint16_t identifier;
 
   ls_loop_t loop;
@@ -336,7 +333,7 @@ static bool drain_and_match_reply(app_t *app) {
   ls_err_t err = {};
   for (size_t i = 0; i < LS_MAX_REPLY_DRAIN_PER_WAKEUP; i++) {
     ls_icmp_recv_status_t status =
-        ls_icmp_recv(&app->icmp, &app->dest, app->identifier,
+        ls_icmp_recv(&app->icmp, &app->config.target_addr, app->identifier,
                      app->probe_sequence, &err);
     if (status == LS_ICMP_RECV_NO_MORE) {
       return false;
@@ -381,7 +378,8 @@ static void on_ping_timer(ls_loop_t *loop, void *userdata) {
 
   ls_err_t err = {};
   ls_icmp_send_status_t status =
-      ls_icmp_send_echo(&app->icmp, &app->dest, app->dest_len, app->identifier,
+      ls_icmp_send_echo(&app->icmp, &app->config.target_addr,
+                        app->config.target_addr_len, app->identifier,
                         LS_PACKET_SIZE, &err);
   if (status == LS_ICMP_SEND_ERROR) {
     app_fail(app, "Failed to send ICMP echo", &err);
@@ -529,18 +527,13 @@ static bool app_init(app_t *app, const ls_config_t *config, ls_err_t *err) {
     ls_config_dump(&app->config, &app->log);
   }
 
-  app->dest_len = sizeof(app->dest);
-  if (!ls_addr_parse(app->config.target, &app->dest, &app->dest_len, err)) {
-    return false;
-  }
-
   /* systemd is the only supported runtime: establish NOTIFY_SOCKET before
    * opening the ICMP socket so a manual invocation fails immediately. */
   if (!ls_notify_init(&app->notify, err)) {
     return false;
   }
 
-  int family = ((const struct sockaddr *)&app->dest)->sa_family;
+  int family = app->config.target_addr.ss_family;
   if (!ls_icmp_open(&app->icmp, family, err)) {
     return false;
   }
