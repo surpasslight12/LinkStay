@@ -79,7 +79,6 @@ expect_reject() {
 no_config_error() {
   local hay="$1"
   [[ "$hay" != *"Invalid value for"* ]] && \
-  [[ "$hay" != *"Invalid IPv4/IPv6"* ]] && \
   [[ "$hay" != *"Target must be a valid IPv4 or IPv6"* ]] && \
   [[ "$hay" != *"poweroff requires a systemd host"* ]] && \
   [[ "$hay" != *"NOTIFY_SOCKET"* ]]

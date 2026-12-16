@@ -32,8 +32,12 @@ expect_debug_contains "timeout override" "Timeout: 500ms" \
   env LINKSTAY_TIMEOUT=500ms LINKSTAY_LOG_LEVEL=debug "$BIN"
 expect_debug_contains "start-delay override" "Start Delay: 5s" \
   env LINKSTAY_START_DELAY=5s LINKSTAY_LOG_LEVEL=debug "$BIN"
-expect_debug_contains "poweroff override" "Poweroff: true" \
-  env LINKSTAY_POWEROFF=true LINKSTAY_LOG_LEVEL=debug "$BIN"
+if (( SYSTEMD_RUNTIME )); then
+  expect_debug_contains "poweroff override" "Poweroff: true" \
+    env LINKSTAY_POWEROFF=true LINKSTAY_LOG_LEVEL=debug "$BIN"
+else
+  skip "poweroff override" "requires a systemd runtime"
+fi
 expect_debug_contains "log-level debug enables the dump" "Log Level: DEBUG" \
   env LINKSTAY_LOG_LEVEL=debug "$BIN"
 

@@ -205,7 +205,7 @@ unit 通过 `EnvironmentFile=-/etc/linkstay.conf` 读取配置；如修改 unit 
 ## 测试
 
 ```bash
-make unit-test      # 150 项单元断言
+make unit-test      # 158 项单元断言
 make test           # 单元 + shell（43 项通过、1 项实网跳过）
 make check          # test + lint + shellcheck + sanitize-test
 ```

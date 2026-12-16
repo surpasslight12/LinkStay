@@ -1,6 +1,6 @@
 /*
- * unit.c — unit tests for the stateless helpers in base, addr, log, loop, and
- * stats, plus the config resolver.
+ * unit.c — unit tests for base, addr, log, loop, stats, and the config
+ * resolver.
  *
  * Built and run by `make unit-test`. No framework, no allocation: a failing
  * check prints its source location and the process exits non-zero.
@@ -8,12 +8,13 @@
 
 #include "addr.h"
 #include "base.h"
+#include "config.h"
 #include "log.h"
 #include "loop.h"
-#include "config.h"
 #include "stats.h"
 
 #include <arpa/inet.h>
+#include <math.h>
 #include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -97,6 +98,8 @@ static void test_latency_format(void) {
   CHECK_STR(buf, "100.0ms");
   ls_format_latency(150.5, buf, sizeof(buf));
   CHECK_STR(buf, "150.5ms");
+  ls_format_latency(NAN, buf, sizeof(buf));
+  CHECK_STR(buf, "0.000ms");
 }
 
 static void test_uptime_format(void) {
@@ -384,6 +387,21 @@ static void test_stats(void) {
   ls_stats_add_ok(&stats, -5.0);
   CHECK(stats.latency_min_us == 0);
   CHECK(ls_stats_min_latency_ms(&stats) == 0.0);
+
+  ls_stats_t nan_stats;
+  ls_stats_init(&nan_stats);
+  ls_stats_add_ok(&nan_stats, NAN);
+  CHECK(nan_stats.ok == 1);
+  CHECK(nan_stats.latency_min_us == 0);
+  CHECK(nan_stats.latency_max_us == 0);
+
+  ls_stats_t huge;
+  ls_stats_init(&huge);
+  ls_stats_add_ok(&huge, 1e30);
+  CHECK(huge.latency_sum_us == UINT64_MAX);
+  CHECK(huge.latency_min_us == UINT64_MAX);
+  CHECK(huge.latency_max_us == UINT64_MAX);
+  CHECK(ls_stats_min_latency_ms(&huge) == (double)UINT64_MAX / 1000.0);
 
   ls_stats_t saturated = {
       .ok = UINT64_MAX,

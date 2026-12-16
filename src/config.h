@@ -6,7 +6,7 @@
  *
  * The systemd unit (and optional /etc/linkstay.conf) supplies LINKSTAY_*
  * environment variables. Defaults are applied first, then every present
- * variable, then cross-field validation.
+ * variable, then target parsing and cross-field validation.
  */
 
 #include "base.h"

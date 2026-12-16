@@ -252,7 +252,7 @@ static bool reply_matches(const uint8_t *buf, size_t received, int family,
       return false;
     }
     const struct icmphdr *hdr = (const struct icmphdr *)(buf + ip_hdr_len);
-    return hdr->type == ICMP_ECHOREPLY &&
+    return hdr->type == ICMP_ECHOREPLY && hdr->code == 0 &&
            ntohs(hdr->un.echo.id) == identifier &&
            ntohs(hdr->un.echo.sequence) == expected_sequence;
   }
@@ -261,7 +261,7 @@ static bool reply_matches(const uint8_t *buf, size_t received, int family,
   if (received < sizeof(*hdr)) {
     return false;
   }
-  return hdr->icmp6_type == ICMP6_ECHO_REPLY &&
+  return hdr->icmp6_type == ICMP6_ECHO_REPLY && hdr->icmp6_code == 0 &&
          ntohs(hdr->icmp6_id) == identifier &&
          ntohs(hdr->icmp6_seq) == expected_sequence;
 }

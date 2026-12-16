@@ -19,6 +19,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -120,6 +121,14 @@ static action_result_t consume_child_status(int status, const ls_log_t *log) {
   return LS_ACTION_FAILED;
 }
 
+/* Kills and reaps a still-running shutdown child. */
+static void terminate_child(pid_t child_pid) {
+  (void)kill(child_pid, SIGKILL);
+  int status = 0;
+  while (waitpid(child_pid, &status, 0) < 0 && errno == EINTR) {
+  }
+}
+
 /* systemctl --no-block should exit quickly. If it does not, report failure
  * instead of optimistically assuming that the shutdown was handed off. */
 static action_result_t observe_startup(pid_t child_pid, const ls_log_t *log) {
@@ -127,6 +136,7 @@ static action_result_t observe_startup(pid_t child_pid, const ls_log_t *log) {
   if (start_ms == UINT64_MAX) {
     ls_error(log, "Unable to confirm shutdown command result: monotonic "
                   "clock unavailable");
+    terminate_child(child_pid);
     return LS_ACTION_FAILED;
   }
   uint64_t deadline_ms = ls_add_sat(start_ms, LS_STARTUP_GRACE_MS);
@@ -149,20 +159,19 @@ static action_result_t observe_startup(pid_t child_pid, const ls_log_t *log) {
     if (now_ms == UINT64_MAX) {
       ls_error(log, "Unable to confirm shutdown command result: monotonic "
                     "clock unavailable");
+      terminate_child(child_pid);
       return LS_ACTION_FAILED;
     }
     if (now_ms >= deadline_ms) {
       ls_warn(log, "Shutdown command did not exit within startup grace; "
                    "terminating it");
-      (void)kill(child_pid, SIGKILL);
-      int reaped_status = 0;
-      while (waitpid(child_pid, &reaped_status, 0) < 0 && errno == EINTR) {
-      }
+      terminate_child(child_pid);
       return LS_ACTION_FAILED;
     }
     if (!sleep_retry_window()) {
       ls_error(log,
                "Startup observation sleep interrupted by non-retryable error");
+      terminate_child(child_pid);
       return LS_ACTION_FAILED;
     }
   }
@@ -261,7 +270,9 @@ static void probe_reset(app_t *app) {
 /* Records one failed probe (reply timeout or rejected send) and refreshes the
  * systemd status; callers run check_threshold() afterwards. */
 static void probe_failed(app_t *app, const char *reason) {
-  app->consecutive_fails++;
+  if (app->consecutive_fails < INT_MAX) {
+    app->consecutive_fails++;
+  }
   ls_stats_add_fail(&app->stats);
   ls_warn(&app->log, "Probe to %s failed: %s (failure %d of %d)",
           app->config.target, reason, app->consecutive_fails,
@@ -650,9 +661,9 @@ int main(void) {
     return LS_EXIT_FAILURE;
   }
 
-  /* Zero-initialized so app_destroy() is safe even if app_init() fails
-   * before it finishes assigning *app. */
-  app_t app = {};
+  /* app_init() initializes *app before any failure return, so app_destroy()
+   * is safe on the failure path. */
+  app_t app;
   if (!app_init(&app, &config, &err)) {
     log_fatal_error(config.log_level, err.msg);
     app_destroy(&app);

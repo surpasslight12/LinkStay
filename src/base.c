@@ -55,8 +55,8 @@ void ls_format_duration(uint64_t ms, char *buf, size_t size) {
 }
 
 void ls_format_latency(double ms, char *buf, size_t size) {
-  if (ms < 0.0) {
-    ms = 0.0;
+  if (!(ms > 0.0)) {
+    ms = 0.0; /* negative, zero, or NaN */
   }
   if (ms < 1.0) {
     (void)snprintf(buf, size, "%.3fms", ms);

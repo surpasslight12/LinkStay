@@ -6,8 +6,7 @@
  *
  * The accumulator is a plain value type: app.c embeds it by value because the
  * design is heap-free. Latency is kept in microseconds so the running sum stays
- * integral; the latency fields hold no sample until the first success (they use
- * an internal "no sample" sentinel).
+ * integral. Latency getters return 0 until the first success.
  */
 
 #include "base.h"

@@ -39,7 +39,7 @@ make sanitize-test   # ASan+UBSan unit + shell suites
 make check           # runs test + lint + shellcheck + sanitize-test
 ```
 
-`tests/unit.c` currently runs 150 assertions over `base`/`addr`/`log`/`loop`/
+`tests/unit.c` currently runs 158 assertions over `base`/`addr`/`log`/`loop`/
 `stats` and the environment-only `config` resolver. Live ICMP tests are skipped
 when the binary lacks `CAP_NET_RAW`.
 
@@ -287,17 +287,17 @@ Resolution is: defaults, then present environment variables, then validation.
   exits `0`; `LINKSTAY_POWEROFF=true` runs
   `/usr/bin/systemctl --no-block poweroff` through `posix_spawn` (stdio to
   `/dev/null`, explicit clean environment), observes the child for at most 1 s,
-  kills and reaps it if it overruns, and otherwise keeps monitoring with the
-  failure count preserved on any failure.
+  kills and reaps it on overrun or observation failure, and otherwise keeps
+  monitoring with the failure count preserved on any failure.
   `poweroff=true` requires `/usr/bin/systemctl` and `/run/systemd/system`,
   validated in `config.c`.
 - Statistics (SIGUSR1 and shutdown) report uptime, totals, success rate, and
   min/avg/max latency from integral microsecond accumulators in `ls_stats_t`,
   formatted with `ls_format_uptime()` / `ls_format_latency()`. The accumulators
-  must keep `min <= avg <= max`; the "no sample" sentinel is `UINT64_MAX`, so
-  the max accumulator has to clear it explicitly on the first success (the live
-  suite asserts the ordering, and the unit suite covers the saturating counters
-  and aggregates directly).
+  must keep `min <= avg <= max`; the first success initializes min/max, and
+  getters return 0 before any success. Negative and NaN inputs are clamped to
+  zero; extreme values saturate before conversion (the live suite asserts the
+  ordering, and the unit suite covers the counters and aggregates directly).
 
 ### 5.3 Event loop and timers
 
