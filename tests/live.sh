@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Live ICMP, signal, and threshold tests. Sourced by run_tests.sh; requires
-# CAP_NET_RAW or LINKSTAY_TEST_LIVE=1 inside a user+network namespace.
+# Live ICMP, signal, warm-up, and threshold tests. Sourced by run_tests.sh;
+# requires CAP_NET_RAW or LINKSTAY_TEST_LIVE=1 inside a user+network namespace.
 TEST_DIR="${TEST_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)}"
 section "Live ICMP (requires CAP_NET_RAW)"
 
@@ -8,20 +8,29 @@ caps="$(caps_str)"
 if [[ "$caps" != *cap_net_raw* && "${LINKSTAY_TEST_LIVE:-0}" != "1" ]]; then
   skip "Live ICMP suite" "$BIN lacks cap_net_raw — run: sudo setcap cap_net_raw=eip $BIN (or LINKSTAY_TEST_LIVE=1 inside 'unshare -Urn')"
 else
-  # 1) Successful ping to loopback, SIGTERM after ~2.5s, expect clean exit + replies
-  spawn env LINKSTAY_TARGET=127.0.0.1 LINKSTAY_INTERVAL=1s \
-    LINKSTAY_TIMEOUT=500ms LINKSTAY_LOG_LEVEL=debug \
-    LINKSTAY_POWEROFF=false "$BIN"
-  sleep 2.5
+  # 1) Successful ping to loopback: the first probe is discarded, the second
+  #    (at the 5 s minimum interval) counts. SIGTERM after ~6.2s.
+  spawn env LINKSTAY_TARGET=127.0.0.1 LINKSTAY_INTERVAL=5s \
+    LINKSTAY_LOG_LEVEL=debug LINKSTAY_POWEROFF=false "$BIN"
+  sleep 6.2
   kill -TERM "$PID" 2>/dev/null || true
   await 3
   hay="${STDOUT}${STDERR}"
   [[ "$RC" == "0" ]] && pass "loopback ping clean exit on SIGTERM" || \
     fail "loopback ping clean exit on SIGTERM" "rc=$RC"
+  [[ "$hay" == *"Discarding first probe result"* ]] && \
+    pass "first probe result is discarded" || \
+    fail "first probe result is discarded" "no discard line"
+  [[ "$hay" == *"timeout 3s (fixed)"* ]] && \
+    pass "startup banner reports fixed 3s timeout" || \
+    fail "startup banner reports fixed 3s timeout" "no fixed-timeout marker"
   [[ "$hay" == *"Reply from 127.0.0.1"* ]] && pass "loopback received ICMP replies" || \
     fail "loopback received ICMP replies" "no 'Reply from 127.0.0.1' lines"
   [[ "$hay" == *"Statistics:"* ]] && pass "loopback prints final statistics" || \
     fail "loopback prints final statistics" "no Statistics line"
+  [[ "$hay" == *"1 ping, 1 OK, 0 failed"* ]] && \
+    pass "first probe excluded from statistics" || \
+    fail "first probe excluded from statistics" "unexpected totals"
   [[ "$hay" == *"poweroff false (dry-run)"* ]] && \
     pass "startup banner spells out the dry-run mode" || \
     fail "startup banner spells out the dry-run mode" "no dry-run marker"
@@ -42,22 +51,20 @@ else
   [[ "$hay" == *"ICMP BPF filter active"* ]] && pass "IPv4 BPF filter attached" || \
     fail "IPv4 BPF filter attached" "no BPF debug line"
 
-  # 2) SIGINT is treated like SIGTERM
-  spawn env LINKSTAY_TARGET=127.0.0.1 LINKSTAY_INTERVAL=1s \
-    LINKSTAY_TIMEOUT=500ms LINKSTAY_LOG_LEVEL=info \
-    LINKSTAY_POWEROFF=false "$BIN"
-  sleep 1.5
+  # 2) SIGINT is treated like SIGTERM.
+  spawn env LINKSTAY_TARGET=127.0.0.1 LINKSTAY_INTERVAL=5s \
+    LINKSTAY_LOG_LEVEL=info LINKSTAY_POWEROFF=false "$BIN"
+  sleep 1.2
   kill -INT "$PID" 2>/dev/null || true
   await 3
   hay="${STDOUT}${STDERR}"
   [[ "$RC" == "0" ]] && pass "SIGINT exits cleanly" || \
     fail "SIGINT exits cleanly" "rc=$RC"
 
-  # 3) IPv6 loopback ping
-  spawn env LINKSTAY_TARGET=::1 LINKSTAY_INTERVAL=1s \
-    LINKSTAY_TIMEOUT=500ms LINKSTAY_LOG_LEVEL=debug \
-    LINKSTAY_POWEROFF=false "$BIN"
-  sleep 1.5
+  # 3) IPv6 loopback ping (second probe after the 5 s interval).
+  spawn env LINKSTAY_TARGET=::1 LINKSTAY_INTERVAL=5s \
+    LINKSTAY_LOG_LEVEL=debug LINKSTAY_POWEROFF=false "$BIN"
+  sleep 6.2
   kill -TERM "$PID" 2>/dev/null || true
   await 3
   hay="${STDOUT}${STDERR}"
@@ -66,32 +73,10 @@ else
   [[ "$hay" == *"Reply from ::1"* ]] && pass "IPv6 loopback received replies" || \
     fail "IPv6 loopback received replies" "no IPv6 reply line"
 
-  # 3b) A start delay defers the first probe but not READY/statistics startup.
-  spawn env LINKSTAY_TARGET=127.0.0.1 LINKSTAY_INTERVAL=1s \
-    LINKSTAY_TIMEOUT=500ms LINKSTAY_START_DELAY=2s \
-    LINKSTAY_LOG_LEVEL=debug LINKSTAY_POWEROFF=false "$BIN"
-  sleep 1.0
-  early="$(cat "$SPAWN_OUT" "$SPAWN_ERR" 2>/dev/null || true)"
-  [[ "$early" == *"first probe in 2s"* ]] && \
-    pass "startup banner reports the configured delay" || \
-    fail "startup banner reports the configured delay" \
-      "early tail=${early: -200}"
-  [[ "$early" != *"Reply from 127.0.0.1"* ]] && \
-    pass "start delay defers the first probe" || \
-    fail "start delay defers the first probe" "reply before delay"
-  sleep 1.5
-  kill -TERM "$PID" 2>/dev/null || true
-  await 3
-  hay="${STDOUT}${STDERR}"
-  [[ "$hay" == *"Reply from 127.0.0.1"* ]] && \
-    pass "first probe runs after the delay" || \
-    fail "first probe runs after the delay" "no delayed reply"
-
-  # 4) SIGUSR1 dumps stats mid-run
-  spawn env LINKSTAY_TARGET=127.0.0.1 LINKSTAY_INTERVAL=1s \
-    LINKSTAY_TIMEOUT=500ms LINKSTAY_LOG_LEVEL=info \
-    LINKSTAY_POWEROFF=false "$BIN"
-  sleep 2.5
+  # 4) SIGUSR1 dumps stats mid-run.
+  spawn env LINKSTAY_TARGET=127.0.0.1 LINKSTAY_INTERVAL=5s \
+    LINKSTAY_LOG_LEVEL=info LINKSTAY_POWEROFF=false "$BIN"
+  sleep 6.2
   kill -USR1 "$PID" 2>/dev/null || true
   sleep 0.3
   kill -TERM "$PID" 2>/dev/null || true
@@ -107,12 +92,13 @@ else
   . "$TEST_DIR/notify.sh"
 
   # 5) Unreachable target with poweroff disabled reaches threshold and exits.
-  # Both a silent timeout (routable TEST-NET) and an immediate send failure
-  # (no route in a bare namespace) must count toward the failure threshold.
+  # The first probe is discarded, then two measured failures occur at the 5s
+  # interval. Both a silent timeout (routable TEST-NET) and an immediate send
+  # failure (no route in a bare namespace) must count toward the threshold.
   scrub_env
   unreachable="${LINKSTAY_TEST_UNREACHABLE_TARGET:-192.0.2.1}"
-  run_capture timeout 10s env LINKSTAY_TARGET="$unreachable" \
-    LINKSTAY_INTERVAL=1s LINKSTAY_TIMEOUT=300ms LINKSTAY_THRESHOLD=2 \
+  run_capture timeout 20s env LINKSTAY_TARGET="$unreachable" \
+    LINKSTAY_INTERVAL=5s LINKSTAY_THRESHOLD=2 \
     LINKSTAY_POWEROFF=false LINKSTAY_LOG_LEVEL=info "$BIN"
   hay="${STDOUT}${STDERR}"
   if [[ "$RC" == "0" && "$hay" == *"Dry-run complete"* ]]; then
@@ -120,4 +106,7 @@ else
   else
     fail "dry-run threshold trigger exits cleanly" "rc=$RC, hay tail=${hay: -300}"
   fi
+  [[ "$hay" == *"Discarding first probe result"* ]] && \
+    pass "unreachable first probe failure is discarded" || \
+    fail "unreachable first probe failure is discarded" "no discard line"
 fi

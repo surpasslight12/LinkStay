@@ -32,20 +32,20 @@ result. "It compiles" is not done.
 
 ```bash
 make                 # must produce zero compiler warnings
-make test            # unit suite + shell suite; shell baseline: 43 pass, 1 skip
+make test            # unit suite + shell suite; shell baseline: 36 pass, 1 skip
 make lint            # cppcheck + clang-tidy: zero findings
 make shellcheck      # ShellCheck tests/*.sh: zero findings
 make sanitize-test   # ASan+UBSan unit + shell suites
 make check           # runs test + lint + shellcheck + sanitize-test
 ```
 
-`tests/unit.c` currently runs 158 assertions over `base`/`addr`/`log`/`loop`/
+`tests/unit.c` currently runs 154 assertions over `base`/`addr`/`log`/`loop`/
 `stats` and the environment-only `config` resolver. Live ICMP tests are skipped
 when the binary lacks `CAP_NET_RAW`.
 
 Run them inside a user + network namespace with the recipe in `README.md`
-("测试"); the full suite then reports `Pass: 69   Fail: 0   Skip: 0`
-(without live tests: `Pass: 43   Fail: 0   Skip: 1`). The shell suite requires
+("测试"); the full suite then reports `Pass: 63   Fail: 0   Skip: 0`
+(without live tests: `Pass: 36   Fail: 0   Skip: 1`). The shell suite requires
 `python3` for its NOTIFY_SOCKET receiver. If you changed anything on the probe
 or event-loop path, run the live suite and say so explicitly. Never report a
 skipped test as a pass. There is no CI workflow: run `make check` and the live
@@ -125,7 +125,7 @@ private.
   `ls_icmp_recv_status_t`, `ls_icmp_send_status_t`. Do not overload `errno`.
 - Messages are complete sentences without a trailing period, name the offending
   source and value, and state the accepted form, e.g.
-  `Invalid value for LINKSTAY_TIMEOUT: 1m (use a positive integer suffixed 's'
+  `Invalid value for LINKSTAY_INTERVAL: 1m (use a positive integer suffixed 's'
   or 'ms')`.
 - `ls_err_t` carries the *reason*; the caller supplies the action. A module
   message must not open with "Failed to ..." when its caller already prefixes
@@ -144,18 +144,18 @@ private.
 ### 3.4 Time
 
 - Every internal duration is milliseconds in a `uint64_t` (`interval_ms`,
-  `timeout_ms`, timer deadlines). Nanoseconds are confined to the OS boundary:
-  `ls_now_ns` for latency and the `nanosleep` conversion.
+  the fixed probe timeout, timer deadlines). Nanoseconds are confined to the OS
+  boundary: `ls_now_ns` for latency and the `nanosleep` conversion.
 - Use the unit constants in `base.h` (`LS_NS_PER_MS`, `LS_NS_PER_SEC`,
   `LS_US_PER_MS`, `LS_MS_PER_SEC`). No ad-hoc `* 1000`, no raw nanosecond
   literals.
 - Derived durations use the saturating helpers `ls_add_sat` / `ls_mul_sat`.
 - The only duration parser is `apply_duration()` reached through `ENV_SPECS`:
-  both `LINKSTAY_INTERVAL` and `LINKSTAY_TIMEOUT` require a lowercase `s` or
-  `ms` suffix, and the result is always stored in milliseconds. Bare numbers
-  and a leading `+` are rejected. `LINKSTAY_START_DELAY` uses the same parser
-  but additionally accepts `0s`/`0ms` for an immediate first probe. Only one
-  cross-field rule exists: `timeout_ms < interval_ms`.
+  `LINKSTAY_INTERVAL` requires a lowercase `s` or `ms` suffix, is stored in
+  milliseconds, and must be at least `LS_MIN_INTERVAL_MS` (`5s`). Bare numbers
+  and a leading `+` are rejected. The reply timeout is fixed at
+  `LS_PROBE_TIMEOUT_MS` (`3s`) and is not configurable; a compile-time assert
+  keeps the fixed timeout below the minimum interval.
 - Monotonic time (`CLOCK_MONOTONIC`/`CLOCK_MONOTONIC_COARSE`) is used for all
   logic. Wall-clock time is not read by the program.
 - Format user-visible durations with `ls_format_duration()` (whole seconds as
@@ -254,8 +254,10 @@ one `README.md` table row, one `/etc/linkstay.conf` example line, and tests.
 Resolution is: defaults, then present environment variables, then validation.
 
 - Variables: `LINKSTAY_TARGET`, `LINKSTAY_INTERVAL`, `LINKSTAY_THRESHOLD`,
-  `LINKSTAY_TIMEOUT`, `LINKSTAY_START_DELAY`, `LINKSTAY_POWEROFF`,
-  `LINKSTAY_LOG_LEVEL`.
+  `LINKSTAY_POWEROFF`, `LINKSTAY_LOG_LEVEL`.
+- `LINKSTAY_INTERVAL` must be at least `5s`; the probe timeout is fixed at `3s`.
+  Removed variables (`LINKSTAY_TIMEOUT`, `LINKSTAY_START_DELAY`) are ignored as
+  unknown environment entries and must not fail startup.
 - Boolean values are `true` and `false` only, compared case-insensitively.
   Numeric and shell-style aliases (`1`, `0`, `yes`, `no`, `on`, `off`) are
   rejected on purpose: one spelling per state.
@@ -268,21 +270,24 @@ Resolution is: defaults, then present environment variables, then validation.
 
 ### 5.2 Probe accounting and the threshold action
 
-- READY=1 is sent before the first probe; `LINKSTAY_START_DELAY` only delays
-  the ping timer, so systemd's `TimeoutStartSec` does not include it. The
-  watchdog timer is armed before READY and keeps beating during the delay.
-  `LINKSTAY_START_DELAY=0s` means the first probe is immediate; the unit
-  default is `30s`.
+- READY=1 is sent before the first probe. The watchdog timer is armed before
+  READY, and the first probe fires immediately after the loop starts; there is
+  no startup-delay parameter. The first probe is a warm-up: its result (reply,
+  timeout, or network-level send failure) is logged and discarded, without
+  updating statistics, the failure counter, or the threshold. From the second
+  probe onward, accounting is normal.
 - One probe is outstanding at a time; the armed reply timer is the single
   source of truth for that state, so the ping timer never overlaps a live
-  probe.
+  probe. The fixed `3s` timeout and minimum `5s` interval make overlap
+  impossible by construction.
 - A **failure** is counted for a reply timeout *and* for routing/link-level
   send failures (`ENETUNREACH`, `EHOSTUNREACH`, `ENETDOWN`, `EHOSTDOWN`,
   `ENETRESET`, `ENOBUFS`, `EAGAIN`). Those paths must keep counting toward
   `LINKSTAY_THRESHOLD`; do not turn them back into fatal exits. Socket-misuse
-  errors (`EPERM`, `EBADF`, `EINVAL`, short sends, ...) stay fatal.
-- A success resets the consecutive-failure counter and updates statistics in
-  `stats.c`.
+  errors (`EPERM`, `EBADF`, `EINVAL`, short sends, ...) stay fatal. Failures
+  during the discarded first probe do not count.
+- A measured success resets the consecutive-failure counter and updates
+  statistics in `stats.c`.
 - On reaching the threshold: `LINKSTAY_POWEROFF=false` logs the dry-run and
   exits `0`; `LINKSTAY_POWEROFF=true` runs
   `/usr/bin/systemctl --no-block poweroff` through `posix_spawn` (stdio to
@@ -308,7 +313,7 @@ Resolution is: defaults, then present environment variables, then validation.
   that guard.
 - Registration order is firing order. `app.c` registers watchdog heartbeat,
   then reply deadline, then ping scheduler, which guarantees a probe timeout is
-  processed before the next probe is due.
+  processed before the next probe is due (`3s < 5s` minimum interval).
 - Fixed capacities (`LS_LOOP_MAX_FDS`, `LS_LOOP_MAX_TIMERS`) are deliberate: no
   dynamic registration, no removal. Raise the constant if a real need appears.
 
@@ -321,6 +326,8 @@ Resolution is: defaults, then present environment variables, then validation.
   recorded in `bpf_errno` and logged as a warning while the monitor continues.
 - The echo sequence is never `0`, and the identifier is `pid & 0xffff` (clamped
   to `1` if zero), so an idle/cleared probe can never match a live reply.
+- A matched echo reply must have code `0` as well as the expected type,
+  identifier, and sequence.
 - The IPv6 checksum is left `0` because the kernel computes it; the IPv4
   checksum is computed with the RFC 1071 helper.
 
@@ -391,7 +398,7 @@ tests/unit.c                unit tests for base/addr/log/loop/stats/config
 tests/run_tests.sh          shell-suite entry point and global notify receiver
 tests/lib.sh                assertions, process/NOTIFY helpers
 tests/config.sh             environment/validation/systemd-only cases
-tests/live.sh               live ICMP, signals, threshold cases
+tests/live.sh               live ICMP, warm-up, signals, threshold cases
 tests/notify.sh             NOTIFY_SOCKET protocol cases (sourced by live.sh)
 ```
 

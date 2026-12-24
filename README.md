@@ -15,7 +15,7 @@
 - [配置](#配置)
 - [服务管理](#服务管理)
 - [运行要求](#运行要求)
-- [延迟启动](#延迟启动)
+- [首次探测与超时](#首次探测与超时)
 - [探测与失败判定](#探测与失败判定)
 - [关机行为](#关机行为)
 - [日志与信号](#日志与信号)
@@ -32,7 +32,8 @@
 - **环境配置**：运行时配置来自 unit 的 `Environment=`、
   `/etc/linkstay.conf` 与内置默认值。
 - **原生 ICMP**：raw socket + 内核 BPF 过滤，不依赖系统 `ping`。
-- **延迟启动**：首次探测前可等待一段时间，unit 默认 30s，便于等待链路稳定。
+- **固定超时**：每次探测回包超时固定为 3s。
+- **首次探测丢弃**：启动后的第一次探测只作为预热，不计入统计与阈值。
 - **真实关机**：unit 默认 `LINKSTAY_POWEROFF=true`；改为 `false` 可走
   dry-run。
 - **小体积**：LTO 构建，stripped 二进制约 38 KiB。
@@ -82,20 +83,21 @@ unit 先设置一组默认 `Environment=`，随后读取可选的
 | 环境变量 | 默认值（代码） | unit 默认 | 说明 |
 |----------|----------------|-----------|------|
 | `LINKSTAY_TARGET` | `1.1.1.1` | `1.1.1.1` | 目标 IP 字面量，不解析 DNS |
-| `LINKSTAY_INTERVAL` | `10s` | `10s` | 探测间隔，必须带 `s`/`ms` 后缀 |
+| `LINKSTAY_INTERVAL` | `10s` | `10s` | 探测间隔，必须带 `s`/`ms` 后缀且不小于 `5s` |
 | `LINKSTAY_THRESHOLD` | `5` | `5` | 连续失败次数 |
-| `LINKSTAY_TIMEOUT` | `3000ms` | `3000ms` | 回包超时，必须小于 interval |
-| `LINKSTAY_START_DELAY` | `0s` | `30s` | 首次探测前等待；`0s` 表示立即探测 |
 | `LINKSTAY_POWEROFF` | `false` | `true` | `true` 真实关机，`false` dry-run |
 | `LINKSTAY_LOG_LEVEL` | `info` | `info` | `silent`/`error`/`warn`/`info`/`debug` |
 
 “代码默认”用于测试或直接启动；“unit 默认”是安装后的生产配置。通过 systemd
-运行时以 unit 与 `/etc/linkstay.conf` 为准。因此默认安装会真实关机，并等待
-30s 再开始首次探测。
+运行时以 unit 与 `/etc/linkstay.conf` 为准。因此默认安装会真实关机，并在启动
+后立即执行第一次探测（结果丢弃）。
 
-时长只接受小写 `s` 或 `ms` 后缀；裸数字、前导 `+` 与大小写变体都会被拒绝。
-`LINKSTAY_START_DELAY` 额外接受 `0s`/`0ms`。布尔值只接受大小写不敏感的
-`true`/`false`。
+`LINKSTAY_INTERVAL` 只接受小写 `s` 或 `ms` 后缀；裸数字、前导 `+` 与大小写
+变体都会被拒绝；最小值是 `5s`。回包超时固定为 `3s`，不提供环境变量。
+布尔值只接受大小写不敏感的 `true`/`false`。
+
+旧版本中的 `LINKSTAY_TIMEOUT` 与 `LINKSTAY_START_DELAY` 已移除；即使旧 unit
+或配置仍设置它们，也会被忽略，不再影响运行。
 
 编辑配置后重启服务：
 
@@ -136,27 +138,26 @@ journalctl -fu linkstay
 - **测试**：shell 套件需要 `python3` 创建 NOTIFY_SOCKET 接收器；实网用例
   需要 root/CAP_NET_RAW，或使用用户+网络命名空间。
 
-## 延迟启动
+## 首次探测与超时
 
-linkstay 在初始化完成后立即发送 `READY=1`，因此 systemd 启动超时不等同于首次
-探测延迟。首次探测由 `LINKSTAY_START_DELAY` 控制：
+linkstay 在初始化完成后立即发送 `READY=1`，并立即开始第一次探测；没有启动
+延迟参数。
 
-- unit 默认 `30s`，适合 `network-online.target` 之后等待链路稳定；
-- 设置为 `0s` 可立即探测；
-- 等待期间 watchdog 心跳照常发送，服务不会被 `WatchdogSec` 误杀；
-- 启动日志与 `STATUS=` 会显示 `first probe in ...` / `Waiting ...`。
+- 第一次探测结果会被丢弃，不写入统计、不增加连续失败计数，也不会触发阈值。
+- 成功、回包超时、发送被拒都属于“第一次探测结果”，都会被丢弃。
+- 从第二次探测开始正常统计和计数。
+- 回包超时固定为 `3s`；探测间隔至少 `5s`，因此单次探测不会与下一次重叠。
+- systemd `WatchdogSec` 独立运行，启动与首次探测期间照常发送 `WATCHDOG=1`。
 
-```ini
-# /etc/linkstay.conf
-LINKSTAY_START_DELAY=0s
-```
+启动日志会显示 `timeout 3s (fixed)` 与 `first probe discarded`；第一次探测结果
+被丢弃时会记录一条 `Discarding first probe result (...)`。
 
 ## 探测与失败判定
 
-每个周期只进行一次探测，连续失败达到阈值后触发关机动作。以下情况都算一次
-失败：
+每个周期只进行一次探测，从第二次探测开始，连续失败达到阈值后触发关机动作。
+以下情况都算一次失败：
 
-- **回包超时**：请求已发出，但在 `LINKSTAY_TIMEOUT` 内没有匹配回包。
+- **回包超时**：请求已发出，但在固定 `3s` 超时内没有匹配回包。
 - **发送被拒**：内核直接拒绝发送，例如 `ENETUNREACH`、`ENETDOWN`、
   `ENOBUFS`。这类失败同样计入阈值，避免断网时服务被 systemd 反复重启。
 
@@ -205,14 +206,14 @@ unit 通过 `EnvironmentFile=-/etc/linkstay.conf` 读取配置；如修改 unit 
 ## 测试
 
 ```bash
-make unit-test      # 158 项单元断言
-make test           # 单元 + shell（43 项通过、1 项实网跳过）
+make unit-test      # 154 项单元断言
+make test           # 单元 + shell（36 项通过、1 项实网跳过）
 make check          # test + lint + shellcheck + sanitize-test
 ```
 
 实网套件需要 root/CAP_NET_RAW；在用户+网络命名空间中运行时完整套件为
-69 项通过。`make check` 需要 `cppcheck`、`clang-tidy`、`shellcheck` 与
-`python3`。
+63 项通过，并覆盖首次探测丢弃、固定 3s 超时与 5s 最小间隔。
+`make check` 需要 `cppcheck`、`clang-tidy`、`shellcheck` 与 `python3`。
 
 实网测试：
 
@@ -250,7 +251,7 @@ tests/
 ├── run_tests.sh        # shell 套件入口与全局 notify 接收器
 ├── lib.sh              # 断言、进程、notify 辅助
 ├── config.sh           # 环境配置与 systemd-only 启动
-├── live.sh             # 实网 ICMP、信号、阈值
+├── live.sh             # 实网 ICMP、首次探测丢弃、信号、阈值
 └── notify.sh           # READY/STATUS/WATCHDOG/STOPPING
 ```
 
@@ -268,9 +269,10 @@ systemctl cat linkstay
 
 常见原因：
 
-1. **旧 unit 或旧 `/etc/linkstay.conf` 使用裸时长数字**。当前版本要求
-   `LINKSTAY_INTERVAL=10s`、`LINKSTAY_TIMEOUT=3000ms`；旧值 `10`/`3000`
-   会报 `Invalid value ... suffix`。修正配置后执行：
+1. **旧 unit 或旧 `/etc/linkstay.conf` 使用裸时长数字，或间隔小于 5s**。当前
+   版本要求 `LINKSTAY_INTERVAL` 带 `s`/`ms` 后缀且不小于 `5s`；例如旧值
+   `10` 会报 `Invalid value ... suffix`。旧 `LINKSTAY_TIMEOUT`/
+   `LINKSTAY_START_DELAY` 已移除并被忽略。修正配置后执行：
 
    ```bash
    sudo systemctl reset-failed linkstay
@@ -321,10 +323,15 @@ journalctl -u linkstay -n 50
 确认 unit 的 `CapabilityBoundingSet=CAP_NET_RAW` 未被覆盖；手工运行二进制时
 需要 root。
 
-### `Timeout (...) must be smaller than interval (...)`
+### `Invalid value for LINKSTAY_INTERVAL`
 
-调整 `/etc/linkstay.conf` 中的 `LINKSTAY_TIMEOUT`/`LINKSTAY_INTERVAL`，确保
-前者严格小于后者。
+`LINKSTAY_INTERVAL` 必须带小写 `s`/`ms` 后缀，且不小于 `5s`。例如：
+
+```ini
+LINKSTAY_INTERVAL=10s
+```
+
+回包超时固定为 `3s`，不能再通过环境变量调整。
 
 ## 工程契约
 

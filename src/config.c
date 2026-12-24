@@ -25,9 +25,12 @@
 #define LS_DEFAULT_TARGET "1.1.1.1"
 #define LS_DEFAULT_INTERVAL_MS UINT64_C(10000)
 #define LS_DEFAULT_FAIL_THRESHOLD 5
-#define LS_DEFAULT_TIMEOUT_MS UINT64_C(3000)
-#define LS_DEFAULT_START_DELAY_MS UINT64_C(0)
 #define LS_DEFAULT_POWEROFF false
+
+static_assert(LS_PROBE_TIMEOUT_MS < LS_MIN_INTERVAL_MS,
+              "fixed timeout must be shorter than the minimum interval");
+static_assert(LS_DEFAULT_INTERVAL_MS >= LS_MIN_INTERVAL_MS,
+              "default interval must satisfy the minimum interval");
 
 #define LS_BOOL_VALUES "true|false"
 #define LS_LOG_LEVEL_VALUES "silent|error|warn|info|debug"
@@ -120,8 +123,9 @@ static bool invalid_duration(const char *name, const char *display,
                     name, display);
 }
 
-static bool apply_duration(const char *name, const char *value, bool allow_zero,
-                           uint64_t max_ms, uint64_t *out_ms, ls_err_t *err) {
+static bool apply_duration(const char *name, const char *value,
+                           uint64_t min_ms, uint64_t max_ms, uint64_t *out_ms,
+                           ls_err_t *err) {
   const char *display = value != nullptr ? value : "<empty>";
   if (!has_unsigned_shape(value)) {
     return invalid_duration(name, display, err);
@@ -129,7 +133,7 @@ static bool apply_duration(const char *name, const char *value, bool allow_zero,
   errno = 0;
   char *endptr = nullptr;
   unsigned long long parsed = strtoull(value, &endptr, 10);
-  if (errno != 0 || (parsed == 0 && !allow_zero)) {
+  if (errno != 0) {
     return invalid_duration(name, display, err);
   }
   uint64_t unit_ms = 0;
@@ -145,10 +149,11 @@ static bool apply_duration(const char *name, const char *value, bool allow_zero,
     return ls_err_set(err, "Invalid value for %s: %s (too large)", name,
                       display);
   }
-  if ((result_ms == 0 && !allow_zero) || result_ms > max_ms) {
-    return ls_err_set(err, "Invalid value for %s: %s (range 1..%" PRIu64
-                           " ms)",
-                      name, display, max_ms);
+  if (result_ms < min_ms || result_ms > max_ms) {
+    return ls_err_set(err,
+                      "Invalid value for %s: %s (range %" PRIu64 "..%" PRIu64
+                      " ms)",
+                      name, display, min_ms, max_ms);
   }
   *out_ms = result_ms;
   return true;
@@ -175,7 +180,7 @@ static bool apply_target(const char *name, const char *value,
 
 static bool apply_interval(const char *name, const char *value,
                            ls_config_t *config, ls_err_t *err) {
-  return apply_duration(name, value, false,
+  return apply_duration(name, value, LS_MIN_INTERVAL_MS,
                         (uint64_t)INT_MAX * LS_MS_PER_SEC, &config->interval_ms,
                         err);
 }
@@ -184,18 +189,6 @@ static bool apply_threshold(const char *name, const char *value,
                             ls_config_t *config, ls_err_t *err) {
   return apply_positive_int(name, value, "failures", &config->fail_threshold,
                             err);
-}
-
-static bool apply_timeout(const char *name, const char *value,
-                          ls_config_t *config, ls_err_t *err) {
-  return apply_duration(name, value, false, (uint64_t)INT_MAX,
-                        &config->timeout_ms, err);
-}
-
-static bool apply_start_delay(const char *name, const char *value,
-                              ls_config_t *config, ls_err_t *err) {
-  return apply_duration(name, value, true, (uint64_t)INT_MAX,
-                        &config->start_delay_ms, err);
 }
 
 static bool apply_poweroff(const char *name, const char *value,
@@ -219,8 +212,6 @@ static const env_spec_t ENV_SPECS[] = {
     {"LINKSTAY_TARGET", apply_target},
     {"LINKSTAY_INTERVAL", apply_interval},
     {"LINKSTAY_THRESHOLD", apply_threshold},
-    {"LINKSTAY_TIMEOUT", apply_timeout},
-    {"LINKSTAY_START_DELAY", apply_start_delay},
     {"LINKSTAY_POWEROFF", apply_poweroff},
     {"LINKSTAY_LOG_LEVEL", apply_level},
 };
@@ -232,8 +223,6 @@ static void load_defaults(ls_config_t *config) {
       .target = LS_DEFAULT_TARGET,
       .interval_ms = LS_DEFAULT_INTERVAL_MS,
       .fail_threshold = LS_DEFAULT_FAIL_THRESHOLD,
-      .timeout_ms = LS_DEFAULT_TIMEOUT_MS,
-      .start_delay_ms = LS_DEFAULT_START_DELAY_MS,
       .poweroff = LS_DEFAULT_POWEROFF,
       .log_level = LS_LOG_INFO,
   };
@@ -268,14 +257,6 @@ static bool validate(ls_config_t *config, ls_err_t *err) {
     return false;
   }
 
-  /* Both durations are already in milliseconds; no overflow possible. */
-  if (config->timeout_ms >= config->interval_ms) {
-    return ls_err_set(err,
-                      "Timeout (%" PRIu64 " ms) must be smaller than "
-                      "interval (%" PRIu64 " ms)",
-                      config->timeout_ms, config->interval_ms);
-  }
-
   if (config->poweroff && !systemd_runtime_available()) {
     return ls_err_set(
         err, "poweroff requires a systemd host with %s and %s available",
@@ -290,18 +271,11 @@ void ls_config_dump(const ls_config_t *restrict config,
     return;
   }
   char interval_str[32];
-  char timeout_str[32];
-  char start_delay_str[32];
   ls_format_duration(config->interval_ms, interval_str, sizeof(interval_str));
-  ls_format_duration(config->timeout_ms, timeout_str, sizeof(timeout_str));
-  ls_format_duration(config->start_delay_ms, start_delay_str,
-                     sizeof(start_delay_str));
   ls_debug(log, "Configuration:");
   ls_debug(log, "  Target: %s", config->target);
   ls_debug(log, "  Interval: %s", interval_str);
   ls_debug(log, "  Threshold: %d", config->fail_threshold);
-  ls_debug(log, "  Timeout: %s", timeout_str);
-  ls_debug(log, "  Start Delay: %s", start_delay_str);
   ls_debug(log, "  Poweroff: %s", config->poweroff ? "true" : "false");
   ls_debug(log, "  Log Level: %s", ls_log_level_name(config->log_level));
 }

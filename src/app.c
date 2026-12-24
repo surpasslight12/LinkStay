@@ -77,6 +77,7 @@ typedef struct {
   uint64_t probe_sent_ns;
   uint16_t probe_sequence;
   int consecutive_fails;
+  bool discard_first_probe;
 
   bool watchdog_last_failed;
 } app_t;
@@ -261,6 +262,16 @@ static void log_statistics(app_t *app) {
 
 /* ---- Probe lifecycle ---- */
 
+/* The first probe after startup is a warm-up: its result is logged and then
+ * ignored for statistics and threshold accounting. */
+static void discard_first_result(app_t *app, const char *reason) {
+  app->discard_first_probe = false;
+  ls_info(&app->log,
+          "Discarding first probe result (%s); monitoring starts with the "
+          "next probe",
+          reason);
+}
+
 static void probe_reset(app_t *app) {
   app->probe_sent_ns = 0;
   app->probe_sequence = 0;
@@ -366,6 +377,10 @@ static bool drain_and_match_reply(app_t *app) {
               : 0.0;
       uint16_t sequence = app->probe_sequence;
       probe_reset(app);
+      if (app->discard_first_probe) {
+        discard_first_result(app, "reply received");
+        return true;
+      }
       probe_succeeded(app, sequence, latency_ms);
       return true;
     }
@@ -379,8 +394,8 @@ static void on_ping_timer(ls_loop_t *loop, void *userdata) {
   app_t *app = userdata;
   uint64_t now_ms = ls_loop_now(loop);
 
-  /* Always keep the periodic schedule, but never overlap probes. With
-   * timeout < interval (validated in config.c), an outstanding probe here is
+  /* Always keep the periodic schedule, but never overlap probes. The fixed
+   * 3 s timeout and minimum 5 s interval make an outstanding probe here
    * unusual. */
   ls_timer_step(app->ping_timer, app->config.interval_ms, now_ms);
   if (ls_timer_armed(app->reply_timer)) {
@@ -400,6 +415,10 @@ static void on_ping_timer(ls_loop_t *loop, void *userdata) {
     /* The kernel refused delivery (no route, link down, buffer pressure).
      * That is exactly the outage the threshold logic exists for, so count it
      * as a failed probe instead of aborting the monitor. */
+    if (app->discard_first_probe) {
+      discard_first_result(app, err.msg);
+      return;
+    }
     probe_failed(app, err.msg);
     check_threshold(app);
     return;
@@ -407,7 +426,7 @@ static void on_ping_timer(ls_loop_t *loop, void *userdata) {
 
   app->probe_sent_ns = ls_now_ns();
   app->probe_sequence = app->icmp.sequence;
-  ls_timer_arm_after(app->reply_timer, now_ms, app->config.timeout_ms);
+  ls_timer_arm_after(app->reply_timer, now_ms, LS_PROBE_TIMEOUT_MS);
 }
 
 static void on_reply_timer([[maybe_unused]] ls_loop_t *loop, void *userdata) {
@@ -427,8 +446,12 @@ static void on_reply_timer([[maybe_unused]] ls_loop_t *loop, void *userdata) {
   probe_reset(app);
   char timeout_str[32];
   char reason[64];
-  ls_format_duration(app->config.timeout_ms, timeout_str, sizeof(timeout_str));
+  ls_format_duration(LS_PROBE_TIMEOUT_MS, timeout_str, sizeof(timeout_str));
   (void)snprintf(reason, sizeof(reason), "no reply within %s", timeout_str);
+  if (app->discard_first_probe) {
+    discard_first_result(app, reason);
+    return;
+  }
   probe_failed(app, reason);
   check_threshold(app);
 }
@@ -467,45 +490,33 @@ static void on_signal(ls_loop_t *loop, uint32_t signo, void *userdata) {
 /* ---- Startup / shutdown banners ---- */
 
 static bool log_startup(app_t *app) {
-  uint64_t detection_ms = ls_mul_sat((uint64_t)app->config.fail_threshold,
-                                     app->config.interval_ms);
+  uint64_t detection_ms =
+      ls_add_sat(ls_mul_sat((uint64_t)app->config.fail_threshold,
+                            app->config.interval_ms),
+                 LS_PROBE_TIMEOUT_MS);
   char interval_str[32];
   char timeout_str[32];
   char detection_str[32];
-  char delay_str[32];
-  char first_probe_str[64];
   ls_format_duration(app->config.interval_ms, interval_str,
                      sizeof(interval_str));
-  ls_format_duration(app->config.timeout_ms, timeout_str, sizeof(timeout_str));
+  ls_format_duration(LS_PROBE_TIMEOUT_MS, timeout_str, sizeof(timeout_str));
   ls_format_duration(detection_ms, detection_str, sizeof(detection_str));
-  ls_format_duration(app->config.start_delay_ms, delay_str, sizeof(delay_str));
-  if (app->config.start_delay_ms == 0) {
-    (void)snprintf(first_probe_str, sizeof(first_probe_str), "immediate");
-  } else {
-    (void)snprintf(first_probe_str, sizeof(first_probe_str), "in %s",
-                   delay_str);
-  }
   ls_info(&app->log,
-          LS_PROGRAM_NAME " %s monitoring %s | first probe %s | interval %s, "
-          "timeout %s, threshold %d (detection ~%s), poweroff %s",
-          LS_VERSION, app->config.target, first_probe_str, interval_str,
-          timeout_str, app->config.fail_threshold, detection_str,
+          LS_PROGRAM_NAME " %s monitoring %s | interval %s, timeout %s "
+          "(fixed), threshold %d (detection ~%s), poweroff %s, first probe "
+          "discarded",
+          LS_VERSION, app->config.target, interval_str, timeout_str,
+          app->config.fail_threshold, detection_str,
           app->config.poweroff ? "true" : "false (dry-run)");
   if (!ls_notify_ready(&app->notify)) {
     ls_error(&app->log, "Failed to send systemd READY notification");
     return false;
   }
-  if (app->config.start_delay_ms == 0) {
-    (void)ls_notify_statusf(&app->notify,
-                            "Monitoring %s every %s; poweroff %s",
-                            app->config.target, interval_str,
-                            app->config.poweroff ? "true" : "false (dry-run)");
-  } else {
-    (void)ls_notify_statusf(&app->notify,
-                            "Waiting %s before first probe; poweroff %s",
-                            delay_str,
-                            app->config.poweroff ? "true" : "false (dry-run)");
-  }
+  (void)ls_notify_statusf(&app->notify,
+                          "Monitoring %s every %s; first probe discarded; "
+                          "poweroff %s",
+                          app->config.target, interval_str,
+                          app->config.poweroff ? "true" : "false (dry-run)");
   return true;
 }
 
@@ -525,6 +536,7 @@ static bool app_init(app_t *app, const ls_config_t *config, ls_err_t *err) {
   *app = (app_t){
       .config = *config,
       .identifier = (uint16_t)(getpid() & 0xFFFF),
+      .discard_first_probe = true,
       /* Keep destroy safe if init bails before the sockets are opened. */
       .icmp = {.sockfd = -1},
       .notify = {.sockfd = -1},
@@ -626,7 +638,8 @@ static int app_run(app_t *app) {
     ls_loop_destroy(&app->loop);
     return LS_EXIT_FAILURE;
   }
-  ls_timer_arm_after(app->ping_timer, now_ms, app->config.start_delay_ms);
+  /* The first probe fires immediately; its result is discarded by policy. */
+  ls_timer_arm_after(app->ping_timer, now_ms, 0);
   uint64_t watchdog_interval_ms = ls_notify_watchdog_interval_ms(&app->notify);
   if (watchdog_interval_ms > 0) {
     ls_timer_arm_after(app->watchdog_timer, now_ms, watchdog_interval_ms);

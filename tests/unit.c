@@ -187,13 +187,21 @@ static void test_timer_helpers(void) {
 
 static const char *const CONFIG_ENV_NAMES[] = {
     "LINKSTAY_TARGET", "LINKSTAY_INTERVAL", "LINKSTAY_THRESHOLD",
-    "LINKSTAY_TIMEOUT", "LINKSTAY_START_DELAY", "LINKSTAY_POWEROFF",
-    "LINKSTAY_LOG_LEVEL",
+    "LINKSTAY_POWEROFF", "LINKSTAY_LOG_LEVEL",
+};
+
+/* Parameters removed by the configuration shrink must stay ignored. */
+static const char *const REMOVED_ENV_NAMES[] = {
+    "LINKSTAY_TIMEOUT",
+    "LINKSTAY_START_DELAY",
 };
 
 static void reset_config_env(void) {
   for (size_t i = 0; i < LS_ARRAY_LEN(CONFIG_ENV_NAMES); i++) {
     (void)unsetenv(CONFIG_ENV_NAMES[i]);
+  }
+  for (size_t i = 0; i < LS_ARRAY_LEN(REMOVED_ENV_NAMES); i++) {
+    (void)unsetenv(REMOVED_ENV_NAMES[i]);
   }
 }
 
@@ -232,8 +240,6 @@ static void test_config_defaults(void) {
   CHECK(config.target_addr_len == (socklen_t)sizeof(struct sockaddr_in));
   CHECK(config.interval_ms == UINT64_C(10000));
   CHECK(config.fail_threshold == 5);
-  CHECK(config.timeout_ms == UINT64_C(3000));
-  CHECK(config.start_delay_ms == 0);
   CHECK(!config.poweroff);
   CHECK(config.log_level == LS_LOG_INFO);
 }
@@ -241,10 +247,8 @@ static void test_config_defaults(void) {
 static void test_config_env(void) {
   reset_config_env();
   set_config_env("LINKSTAY_TARGET", "8.8.8.8");
-  set_config_env("LINKSTAY_INTERVAL", "5s");
+  set_config_env("LINKSTAY_INTERVAL", "6s");
   set_config_env("LINKSTAY_THRESHOLD", "4");
-  set_config_env("LINKSTAY_TIMEOUT", "400ms");
-  set_config_env("LINKSTAY_START_DELAY", "5s");
   set_config_env("LINKSTAY_POWEROFF", "false");
   set_config_env("LINKSTAY_LOG_LEVEL", "warn");
 
@@ -255,12 +259,22 @@ static void test_config_env(void) {
   CHECK_STR(config.target, "8.8.8.8");
   CHECK(config.target_addr.ss_family == AF_INET);
   CHECK(config.target_addr_len == (socklen_t)sizeof(struct sockaddr_in));
-  CHECK(config.interval_ms == UINT64_C(5000));
+  CHECK(config.interval_ms == UINT64_C(6000));
   CHECK(config.fail_threshold == 4);
-  CHECK(config.timeout_ms == UINT64_C(400));
-  CHECK(config.start_delay_ms == UINT64_C(5000));
   CHECK(!config.poweroff);
   CHECK(config.log_level == LS_LOG_WARN);
+}
+
+static void test_config_removed_parameters(void) {
+  reset_config_env();
+  set_config_env("LINKSTAY_TIMEOUT", "1s");
+  set_config_env("LINKSTAY_START_DELAY", "30s");
+
+  ls_config_t config;
+  ls_err_t err = {};
+
+  CHECK(resolve_config(&config, &err));
+  CHECK(config.interval_ms == UINT64_C(10000));
 }
 
 static void test_config_ipv6_target(void) {
@@ -279,16 +293,17 @@ static void test_config_ipv6_target(void) {
 
 static void test_config_duration_suffixes(void) {
   reset_config_env();
-  set_config_env("LINKSTAY_INTERVAL", "1500ms");
-  set_config_env("LINKSTAY_TIMEOUT", "1s");
-  set_config_env("LINKSTAY_START_DELAY", "0s");
+  set_config_env("LINKSTAY_INTERVAL", "5500ms");
 
   ls_config_t config;
   ls_err_t err = {};
   CHECK(resolve_config(&config, &err));
-  CHECK(config.interval_ms == UINT64_C(1500));
-  CHECK(config.timeout_ms == UINT64_C(1000));
-  CHECK(config.start_delay_ms == 0);
+  CHECK(config.interval_ms == UINT64_C(5500));
+
+  reset_config_env();
+  set_config_env("LINKSTAY_INTERVAL", "5s");
+  CHECK(resolve_config(&config, &err));
+  CHECK(config.interval_ms == UINT64_C(5000));
 
   reset_config_env();
   set_config_env("LINKSTAY_INTERVAL", "2");
@@ -306,11 +321,9 @@ static void test_config_invalid_values(void) {
     const char *needle;
   } cases[] = {
       {"LINKSTAY_INTERVAL", "5S", "Invalid value for LINKSTAY_INTERVAL"},
-      {"LINKSTAY_TIMEOUT", "1.5s", "Invalid value for LINKSTAY_TIMEOUT"},
-      {"LINKSTAY_TIMEOUT", "1m", "Invalid value for LINKSTAY_TIMEOUT"},
-      {"LINKSTAY_START_DELAY", "5", "Invalid value for LINKSTAY_START_DELAY"},
-      {"LINKSTAY_START_DELAY", "-1s", "Invalid value for LINKSTAY_START_DELAY"},
-      {"LINKSTAY_START_DELAY", "1m", "Invalid value for LINKSTAY_START_DELAY"},
+      {"LINKSTAY_INTERVAL", "1m", "Invalid value for LINKSTAY_INTERVAL"},
+      {"LINKSTAY_INTERVAL", "4s", "Invalid value for LINKSTAY_INTERVAL"},
+      {"LINKSTAY_INTERVAL", "4999ms", "Invalid value for LINKSTAY_INTERVAL"},
       {"LINKSTAY_THRESHOLD", "0", "Invalid value for LINKSTAY_THRESHOLD"},
       {"LINKSTAY_THRESHOLD", "xyz", "Invalid value for LINKSTAY_THRESHOLD"},
       {"LINKSTAY_POWEROFF", "1", "Invalid value for LINKSTAY_POWEROFF"},
@@ -326,19 +339,26 @@ static void test_config_invalid_values(void) {
   }
 }
 
-static void test_config_validation(void) {
+static void test_config_interval_bounds(void) {
   reset_config_env();
-  set_config_env("LINKSTAY_INTERVAL", "1s");
-  set_config_env("LINKSTAY_TIMEOUT", "1000ms");
-  expect_config_reject("must be smaller than interval");
+  set_config_env("LINKSTAY_INTERVAL", "4s");
+  expect_config_reject("range 5000..");
 
   reset_config_env();
-  set_config_env("LINKSTAY_INTERVAL", "0s");
-  expect_config_reject("Invalid value for LINKSTAY_INTERVAL");
+  set_config_env("LINKSTAY_INTERVAL", "4999ms");
+  expect_config_reject("range 5000..");
 
   reset_config_env();
-  set_config_env("LINKSTAY_THRESHOLD", "0");
-  expect_config_reject("Invalid value for LINKSTAY_THRESHOLD");
+  set_config_env("LINKSTAY_INTERVAL", "5s");
+  ls_config_t config;
+  ls_err_t err = {};
+  CHECK(resolve_config(&config, &err));
+  CHECK(config.interval_ms == UINT64_C(5000));
+
+  reset_config_env();
+  set_config_env("LINKSTAY_INTERVAL", "5000ms");
+  CHECK(resolve_config(&config, &err));
+  CHECK(config.interval_ms == UINT64_C(5000));
 }
 
 static void test_config_poweroff_runtime(void) {
@@ -443,10 +463,11 @@ int main(void) {
   test_timer_helpers();
   test_config_defaults();
   test_config_env();
+  test_config_removed_parameters();
   test_config_ipv6_target();
   test_config_duration_suffixes();
   test_config_invalid_values();
-  test_config_validation();
+  test_config_interval_bounds();
   test_config_poweroff_runtime();
   test_stats();
   test_log_level_names();
