@@ -356,7 +356,8 @@ Resolution is: defaults, then present environment variables, then validation.
   an explicit request.
 - `make install` installs the binary, unit, and `/etc/linkstay.conf`;
   `make uninstall` preserves the configuration file. Keep the unit's
-  `@BINDIR@`/`@CONFIG_PATH@` placeholders substituted by the Makefile.
+  `@BINDIR@`/`@CONFIG_PATH@` placeholders substituted by the Makefile; the
+  raw `systemd/linkstay.service` template must not be copied directly.
 
 ## 6. Change protocol
 

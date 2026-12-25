@@ -33,8 +33,10 @@ sudo systemctl enable --now linkstay
 | systemd unit | `/etc/systemd/system/linkstay.service` |
 | 配置 | `/etc/linkstay.conf` |
 
-`make install` 替换 unit 中的路径占位符并保留已有配置；`make uninstall`
-删除二进制和 unit，同样保留 `/etc/linkstay.conf`。
+`make install` 替换 unit 中的 `@BINDIR@`/`@CONFIG_PATH@` 占位符并保留已有
+配置；`make uninstall` 删除二进制和 unit，同样保留 `/etc/linkstay.conf`。
+`systemd/linkstay.service` 是安装模板，不要直接复制到
+`/etc/systemd/system/`。
 
 常用操作：
 
@@ -187,6 +189,7 @@ systemctl cat linkstay
 |------|------|
 | `Invalid value for LINKSTAY_INTERVAL` | 使用 `s`/`ms` 后缀且不小于 `5s`，例如 `10s` |
 | `ExecStart` 缺失或路径错误 | 执行 `sudo make install && sudo systemctl daemon-reload` |
+| `Neither a valid executable name nor an absolute path: BINDIR@/linkstay` | unit 模板未替换；执行 `sudo make install`（不要直接复制模板） |
 | `Cannot create ICMP socket ... Operation not permitted` | 检查容器权限或 `CAP_NET_RAW` |
 | `NOTIFY_SOCKET` 缺失/不可连接 | 通过 systemd 启动，不要直接运行二进制 |
 | `poweroff requires a systemd host` | 确认 `/usr/bin/systemctl` 与 `/run/systemd/system`，或改为 dry-run |

@@ -1,3 +1,7 @@
+# Template for linkstay.service.
+# @BINDIR@ and @CONFIG_PATH@ are substituted by `make install`; do not copy
+# this file directly to /etc/systemd/system.
+
 [Unit]
 Description=LinkStay network monitor and auto-shutdown service
 After=network-online.target
