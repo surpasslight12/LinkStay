@@ -2,7 +2,7 @@
 # shellcheck disable=SC2034 # GETCAP/SYSTEMD_RUNTIME are consumed by sourced files
 # Comprehensive functional test runner for the linkstay systemd service.
 # - config.sh covers environment parsing, validation, and error messages.
-# - live.sh covers live ICMP, signals, and the threshold action.
+# - live.sh covers live ICMP, warm-up, signals, and the threshold action.
 # - notify.sh (sourced by live.sh) covers the NOTIFY_SOCKET protocol.
 # - tests/unit.c is built and run by `make test` before this script.
 # Exits non-zero if any test failed.

@@ -96,9 +96,6 @@ unit 先设置一组默认 `Environment=`，随后读取可选的
 变体都会被拒绝；最小值是 `5s`。回包超时固定为 `3s`，不提供环境变量。
 布尔值只接受大小写不敏感的 `true`/`false`。
 
-旧版本中的 `LINKSTAY_TIMEOUT` 与 `LINKSTAY_START_DELAY` 已移除；即使旧 unit
-或配置仍设置它们，也会被忽略，不再影响运行。
-
 编辑配置后重启服务：
 
 ```bash
@@ -130,7 +127,7 @@ journalctl -fu linkstay
 ## 运行要求
 
 - **必须由 systemd 启动**：`NOTIFY_SOCKET` 缺失或不可连接时，进程立即以
-  退出码 1 失败；没有“脱离 systemd 继续运行”的兼容模式。
+  退出码 1 失败。
 - **raw ICMP**：需要 root 或 `CAP_NET_RAW`；unit 以 root 运行，并通过
   `CapabilityBoundingSet=CAP_NET_RAW` 移除其余 capability。
 - **真实关机**：`LINKSTAY_POWEROFF=true` 还要求
@@ -206,13 +203,13 @@ unit 通过 `EnvironmentFile=-/etc/linkstay.conf` 读取配置；如修改 unit 
 ## 测试
 
 ```bash
-make unit-test      # 154 项单元断言
-make test           # 单元 + shell（36 项通过、1 项实网跳过）
+make unit-test      # 152 项单元断言
+make test           # 单元 + shell（35 项通过、1 项实网跳过）
 make check          # test + lint + shellcheck + sanitize-test
 ```
 
 实网套件需要 root/CAP_NET_RAW；在用户+网络命名空间中运行时完整套件为
-63 项通过，并覆盖首次探测丢弃、固定 3s 超时与 5s 最小间隔。
+62 项通过，并覆盖首次探测丢弃、固定 3s 超时与 5s 最小间隔。
 `make check` 需要 `cppcheck`、`clang-tidy`、`shellcheck` 与 `python3`。
 
 实网测试：
@@ -269,17 +266,16 @@ systemctl cat linkstay
 
 常见原因：
 
-1. **旧 unit 或旧 `/etc/linkstay.conf` 使用裸时长数字，或间隔小于 5s**。当前
-   版本要求 `LINKSTAY_INTERVAL` 带 `s`/`ms` 后缀且不小于 `5s`；例如旧值
-   `10` 会报 `Invalid value ... suffix`。旧 `LINKSTAY_TIMEOUT`/
-   `LINKSTAY_START_DELAY` 已移除并被忽略。修正配置后执行：
+1. **`LINKSTAY_INTERVAL` 缺失后缀或小于 5s**。该变量必须带 `s`/`ms` 后缀
+   且不小于 `5s`；例如 `10` 会报 `Invalid value ... suffix`。修正配置后
+   执行：
 
    ```bash
    sudo systemctl reset-failed linkstay
    sudo systemctl start linkstay
    ```
 
-2. **unit 未随新版本更新**。重新安装 unit：
+2. **unit 的 `ExecStart` 与已安装二进制不一致**。重新安装 unit：
 
    ```bash
    sudo make install

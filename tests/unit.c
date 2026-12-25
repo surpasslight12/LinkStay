@@ -190,18 +190,9 @@ static const char *const CONFIG_ENV_NAMES[] = {
     "LINKSTAY_POWEROFF", "LINKSTAY_LOG_LEVEL",
 };
 
-/* Parameters removed by the configuration shrink must stay ignored. */
-static const char *const REMOVED_ENV_NAMES[] = {
-    "LINKSTAY_TIMEOUT",
-    "LINKSTAY_START_DELAY",
-};
-
 static void reset_config_env(void) {
   for (size_t i = 0; i < LS_ARRAY_LEN(CONFIG_ENV_NAMES); i++) {
     (void)unsetenv(CONFIG_ENV_NAMES[i]);
-  }
-  for (size_t i = 0; i < LS_ARRAY_LEN(REMOVED_ENV_NAMES); i++) {
-    (void)unsetenv(REMOVED_ENV_NAMES[i]);
   }
 }
 
@@ -263,18 +254,6 @@ static void test_config_env(void) {
   CHECK(config.fail_threshold == 4);
   CHECK(!config.poweroff);
   CHECK(config.log_level == LS_LOG_WARN);
-}
-
-static void test_config_removed_parameters(void) {
-  reset_config_env();
-  set_config_env("LINKSTAY_TIMEOUT", "1s");
-  set_config_env("LINKSTAY_START_DELAY", "30s");
-
-  ls_config_t config;
-  ls_err_t err = {};
-
-  CHECK(resolve_config(&config, &err));
-  CHECK(config.interval_ms == UINT64_C(10000));
 }
 
 static void test_config_ipv6_target(void) {
@@ -463,7 +442,6 @@ int main(void) {
   test_timer_helpers();
   test_config_defaults();
   test_config_env();
-  test_config_removed_parameters();
   test_config_ipv6_target();
   test_config_duration_suffixes();
   test_config_invalid_values();

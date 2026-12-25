@@ -32,12 +32,6 @@ fi
 expect_debug_contains "log-level debug enables the dump" "Log Level: DEBUG" \
   env LINKSTAY_LOG_LEVEL=debug "$BIN"
 
-section "Removed parameters"
-
-expect_accept "removed timeout/start-delay env vars are ignored" \
-  env LINKSTAY_TIMEOUT=1s LINKSTAY_START_DELAY=30s \
-  LINKSTAY_LOG_LEVEL=silent "$BIN"
-
 section "Systemd-only startup"
 
 expect_reject "NOTIFY_SOCKET is required" "NOTIFY_SOCKET" \

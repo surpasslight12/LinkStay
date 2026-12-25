@@ -32,20 +32,20 @@ result. "It compiles" is not done.
 
 ```bash
 make                 # must produce zero compiler warnings
-make test            # unit suite + shell suite; shell baseline: 36 pass, 1 skip
+make test            # unit suite + shell suite; shell baseline: 35 pass, 1 skip
 make lint            # cppcheck + clang-tidy: zero findings
 make shellcheck      # ShellCheck tests/*.sh: zero findings
 make sanitize-test   # ASan+UBSan unit + shell suites
 make check           # runs test + lint + shellcheck + sanitize-test
 ```
 
-`tests/unit.c` currently runs 154 assertions over `base`/`addr`/`log`/`loop`/
+`tests/unit.c` currently runs 152 assertions over `base`/`addr`/`log`/`loop`/
 `stats` and the environment-only `config` resolver. Live ICMP tests are skipped
 when the binary lacks `CAP_NET_RAW`.
 
 Run them inside a user + network namespace with the recipe in `README.md`
-("测试"); the full suite then reports `Pass: 63   Fail: 0   Skip: 0`
-(without live tests: `Pass: 36   Fail: 0   Skip: 1`). The shell suite requires
+("测试"); the full suite then reports `Pass: 62   Fail: 0   Skip: 0`
+(without live tests: `Pass: 35   Fail: 0   Skip: 1`). The shell suite requires
 `python3` for its NOTIFY_SOCKET receiver. If you changed anything on the probe
 or event-loop path, run the live suite and say so explicitly. Never report a
 skipped test as a pass. There is no CI workflow: run `make check` and the live
@@ -78,8 +78,8 @@ suite locally before committing.
   `app.c`. Never add a sleep-loop or a signal handler that does work.
 - **Linux, libc, C23 only.** No third-party libraries, no vendored code, no
   code generation, no build system beyond the `Makefile`. Feature-test macros
-  (`_POSIX_C_SOURCE=200809L`, `_DEFAULT_SOURCE`) are defined by the Makefile;
-  do not add header fallbacks for them.
+  (`_POSIX_C_SOURCE=200809L`, `_DEFAULT_SOURCE`) are defined by the Makefile
+  and are not redefined by source files.
 - **Release defaults.** LTO is always enabled; `-march=native` stays opt-in
   (`NATIVE=1`) so default binaries remain deployable on other machines of the
   same architecture.
@@ -256,8 +256,6 @@ Resolution is: defaults, then present environment variables, then validation.
 - Variables: `LINKSTAY_TARGET`, `LINKSTAY_INTERVAL`, `LINKSTAY_THRESHOLD`,
   `LINKSTAY_POWEROFF`, `LINKSTAY_LOG_LEVEL`.
 - `LINKSTAY_INTERVAL` must be at least `5s`; the probe timeout is fixed at `3s`.
-  Removed variables (`LINKSTAY_TIMEOUT`, `LINKSTAY_START_DELAY`) are ignored as
-  unknown environment entries and must not fail startup.
 - Boolean values are `true` and `false` only, compared case-insensitively.
   Numeric and shell-style aliases (`1`, `0`, `yes`, `no`, `on`, `off`) are
   rejected on purpose: one spelling per state.
@@ -265,8 +263,8 @@ Resolution is: defaults, then present environment variables, then validation.
   threshold path; `1` for every fatal error (environment/validation error,
   missing notify channel, socket setup failure, event-loop failure, fatal
   send/receive error).
-- `NOTIFY_SOCKET` is required; there is no standalone fallback. Timestamps are
-  always omitted because journald adds them.
+- `NOTIFY_SOCKET` is required; the service cannot run standalone. Timestamps
+  are always omitted because journald adds them.
 
 ### 5.2 Probe accounting and the threshold action
 
