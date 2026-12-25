@@ -200,6 +200,7 @@ layer 1  log, addr, notify, stats                (base only)
 layer 2  config   (base, log, addr)
          loop   (base, log)
          icmp   (base)
+         action (base, log)
 layer 3  app                                     (all of the above; main)
 ```
 
@@ -219,11 +220,14 @@ layer 3  app                                     (all of the above; main)
 - `src/icmp.h` / `src/icmp.c` — raw socket, best-effort BPF filter, echo
   construction, reply matching, and send/receive status. It knows no timers,
   configuration, or log policy.
+- `src/action.h` / `src/action.c` — dry-run reporting and the fixed
+  `/usr/bin/systemctl --no-block poweroff` invocation with isolated stdio,
+  bounded child observation, and child reaping. It knows no probe policy.
 - `src/notify.h` / `src/notify.c` — the required `sd_notify` channel and
   READY/STATUS/WATCHDOG/STOPPING protocol. It knows no message policy.
 - `src/stats.h` / `src/stats.c` — cumulative counters, success rate, latency
   aggregates, and uptime. It knows no probes, sockets, timers, or config.
-- `src/app.c` — process entry, `app_t`, probe lifecycle, threshold action,
+- `src/app.c` — process entry, `app_t`, probe lifecycle, threshold policy,
   startup/shutdown banners, and message policy. It owns the top of the stack
   and sits above all lower modules.
 
@@ -287,11 +291,11 @@ Resolution is: defaults, then present environment variables, then validation.
 - A measured success resets the consecutive-failure counter and updates
   statistics in `stats.c`.
 - On reaching the threshold: `LINKSTAY_POWEROFF=false` logs the dry-run and
-  exits `0`; `LINKSTAY_POWEROFF=true` runs
-  `/usr/bin/systemctl --no-block poweroff` through `posix_spawn` (stdio to
-  `/dev/null`, explicit clean environment), observes the child for at most 1 s,
-  kills and reaps it on overrun or observation failure, and otherwise keeps
-  monitoring with the failure count preserved on any failure.
+  exits `0`; `LINKSTAY_POWEROFF=true` calls `ls_action_run()` (`action.c`),
+  which runs `/usr/bin/systemctl --no-block poweroff` through `posix_spawn`
+  (stdio to `/dev/null`, explicit clean environment), observes the child for at
+  most 1 s, kills and reaps it on overrun or observation failure, and otherwise
+  keeps monitoring with the failure count preserved on any failure.
   `poweroff=true` requires `/usr/bin/systemctl` and `/run/systemd/system`,
   validated in `config.c`.
 - Statistics (SIGUSR1 and shutdown) report uptime, totals, success rate, and

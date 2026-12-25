@@ -1,13 +1,14 @@
 /*
  * app.c — process entry and application assembly: probe scheduling, threshold
- * action, startup/shutdown banners, and main().
+ * policy, startup/shutdown banners, and main().
  *
  * Sections are ordered so every helper is defined before its first use: no
  * forward declarations are needed. Everything here is private except main().
- * Mechanisms live in their own modules (config/log/notify/icmp/loop/stats);
- * this file owns policy and orchestration.
+ * Mechanisms live in their own modules; this file owns policy and
+ * orchestration.
  */
 
+#include "action.h"
 #include "base.h"
 #include "config.h"
 #include "icmp.h"
@@ -16,17 +17,12 @@
 #include "notify.h"
 #include "stats.h"
 
-#include <errno.h>
-#include <fcntl.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <signal.h>
-#include <spawn.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <sys/wait.h>
-#include <time.h>
 #include <unistd.h>
 
 #define LS_PACKET_SIZE 64U
@@ -46,16 +42,6 @@ static_assert(LS_LOOP_MAX_TIMERS >= 3,
 
 /* Real poweroff with an extremely low threshold is a safety hazard. */
 #define LS_WARN_THRESHOLD_MIN_WITH_POWEROFF 3
-
-/* Implementation-private constants. */
-#define LS_STARTUP_GRACE_MS UINT64_C(1000)
-#define LS_SHUTDOWN_RETRY_MS 50U
-
-typedef enum {
-  LS_ACTION_SIMULATED = 0,
-  LS_ACTION_TRIGGERED = 1,
-  LS_ACTION_FAILED = 2,
-} action_result_t;
 
 typedef struct {
   /* Resolved configuration (copied in by app_init). */
@@ -81,145 +67,6 @@ typedef struct {
 
   bool watchdog_last_failed;
 } app_t;
-
-/* ---- Shutdown action (systemctl poweroff) ---- */
-
-static char *const SHUTDOWN_ENVP[] = {
-    "PATH=/usr/bin:/usr/sbin:/bin:/sbin", "LC_ALL=C", nullptr};
-
-static char *const SHUTDOWN_ARGV[] = {
-    (char *)LS_SYSTEMCTL_PATH, "--no-block", "poweroff", nullptr};
-
-static bool sleep_retry_window(void) {
-  struct timespec remaining = {
-      .tv_sec = 0,
-      .tv_nsec = (long)LS_SHUTDOWN_RETRY_MS * (long)LS_NS_PER_MS,
-  };
-  while (nanosleep(&remaining, &remaining) < 0) {
-    if (errno != EINTR) {
-      return false;
-    }
-  }
-  return true;
-}
-
-static action_result_t consume_child_status(int status, const ls_log_t *log) {
-  if (WIFEXITED(status)) {
-    int code = WEXITSTATUS(status);
-    if (code == 0) {
-      ls_info(log, "Shutdown command accepted by systemd");
-      return LS_ACTION_TRIGGERED;
-    }
-    ls_error(log, "Shutdown command failed with exit code %d: %s", code,
-             LS_SYSTEMCTL_PATH);
-    return LS_ACTION_FAILED;
-  }
-  if (WIFSIGNALED(status)) {
-    ls_error(log, "Shutdown command terminated by signal %d", WTERMSIG(status));
-    return LS_ACTION_FAILED;
-  }
-  ls_error(log, "Shutdown command exited unexpectedly");
-  return LS_ACTION_FAILED;
-}
-
-/* Kills and reaps a still-running shutdown child. */
-static void terminate_child(pid_t child_pid) {
-  (void)kill(child_pid, SIGKILL);
-  int status = 0;
-  while (waitpid(child_pid, &status, 0) < 0 && errno == EINTR) {
-  }
-}
-
-/* systemctl --no-block should exit quickly. If it does not, report failure
- * instead of optimistically assuming that the shutdown was handed off. */
-static action_result_t observe_startup(pid_t child_pid, const ls_log_t *log) {
-  uint64_t start_ms = ls_now_ms();
-  if (start_ms == UINT64_MAX) {
-    ls_error(log, "Unable to confirm shutdown command result: monotonic "
-                  "clock unavailable");
-    terminate_child(child_pid);
-    return LS_ACTION_FAILED;
-  }
-  uint64_t deadline_ms = ls_add_sat(start_ms, LS_STARTUP_GRACE_MS);
-
-  while (true) {
-    int status = 0;
-    pid_t result = waitpid(child_pid, &status, WNOHANG);
-    if (result == child_pid) {
-      return consume_child_status(status, log);
-    }
-    if (result < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      ls_error(log, "waitpid() failed: %s", strerror(errno));
-      return LS_ACTION_FAILED;
-    }
-
-    uint64_t now_ms = ls_now_ms();
-    if (now_ms == UINT64_MAX) {
-      ls_error(log, "Unable to confirm shutdown command result: monotonic "
-                    "clock unavailable");
-      terminate_child(child_pid);
-      return LS_ACTION_FAILED;
-    }
-    if (now_ms >= deadline_ms) {
-      ls_warn(log, "Shutdown command did not exit within startup grace; "
-                   "terminating it");
-      terminate_child(child_pid);
-      return LS_ACTION_FAILED;
-    }
-    if (!sleep_retry_window()) {
-      ls_error(log,
-               "Startup observation sleep interrupted by non-retryable error");
-      terminate_child(child_pid);
-      return LS_ACTION_FAILED;
-    }
-  }
-}
-
-static action_result_t spawn_shutdown_command(const ls_log_t *log) {
-  posix_spawn_file_actions_t actions;
-  int rc = posix_spawn_file_actions_init(&actions);
-  if (rc != 0) {
-    ls_error(log, "posix_spawn_file_actions_init() failed: %s", strerror(rc));
-    return LS_ACTION_FAILED;
-  }
-  if ((rc = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO,
-                                             "/dev/null", O_RDONLY, 0)) == 0 &&
-      (rc = posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO,
-                                             "/dev/null", O_WRONLY, 0)) == 0) {
-    rc = posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null",
-                                          O_WRONLY, 0);
-  }
-  if (rc != 0) {
-    ls_error(log, "Failed to prepare stdio redirection: %s", strerror(rc));
-    posix_spawn_file_actions_destroy(&actions);
-    return LS_ACTION_FAILED;
-  }
-
-  pid_t child_pid = -1;
-  int spawn_err = posix_spawn(&child_pid, SHUTDOWN_ARGV[0], &actions, nullptr,
-                              SHUTDOWN_ARGV, SHUTDOWN_ENVP);
-  posix_spawn_file_actions_destroy(&actions);
-  if (spawn_err != 0) {
-    ls_error(log, "posix_spawn() failed: %s", strerror(spawn_err));
-    return LS_ACTION_FAILED;
-  }
-  return observe_startup(child_pid, log);
-}
-
-static action_result_t run_shutdown_action(bool poweroff,
-                                           const ls_log_t *log) {
-  if (!poweroff) {
-    ls_warn(log, "Failure threshold reached; poweroff is disabled (dry-run)");
-    ls_info(log, "[DRY-RUN] Would run %s --no-block poweroff",
-            LS_SYSTEMCTL_PATH);
-    return LS_ACTION_SIMULATED;
-  }
-  ls_warn(log, "Failure threshold reached; triggering system shutdown now");
-  return spawn_shutdown_command(log);
-}
 
 /* ---- Error path ---- */
 
@@ -328,7 +175,8 @@ static void check_threshold(app_t *app) {
     return;
   }
 
-  action_result_t result = run_shutdown_action(app->config.poweroff, &app->log);
+  ls_action_result_t result =
+      ls_action_run(app->config.poweroff, &app->log);
   if (result == LS_ACTION_SIMULATED) {
     ls_info(&app->log, "Dry-run complete: simulated shutdown reached, "
                        "exiting monitor loop");

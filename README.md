@@ -235,6 +235,7 @@ src/
 ├── log.h / log.c       # journald 友好的分级 stderr 日志
 ├── addr.h / addr.c     # IPv4/IPv6 字面量解析（配置阶段解析为 sockaddr）
 ├── config.h / config.c # 默认值 + LINKSTAY_* + 目标解析 + 校验
+├── action.h / action.c # 关机动作：systemctl 调用、dry-run、子进程观察
 ├── loop.h / loop.c     # poll(2)、绝对 deadline 定时器、signalfd
 ├── icmp.h / icmp.c     # raw ICMP、BPF、校验和、回包匹配
 ├── notify.h / notify.c # 必需的 sd_notify 通道
