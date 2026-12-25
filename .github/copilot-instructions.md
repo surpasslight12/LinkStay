@@ -73,7 +73,7 @@ suite locally before committing.
 - **Single thread, single process.** No `pthread_*`, no `fork`/`vfork`, no
   subprocess other than `posix_spawn` of `/usr/bin/systemctl --no-block
   poweroff`. The only `nanosleep` is the bounded (1 s) shutdown-command
-  observation window in `app.c`; nothing else may block the loop.
+  observation window in `action.c`; nothing else may block the loop.
 - **Event-loop driven.** All periodic work is a timer slot in `loop.c` armed by
   `app.c`. Never add a sleep-loop or a signal handler that does work.
 - **Linux, libc, C23 only.** No third-party libraries, no vendored code, no
