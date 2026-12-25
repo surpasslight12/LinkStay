@@ -150,37 +150,14 @@ await() {
 }
 
 
-# Start a tiny AF_UNIX datagram receiver for NOTIFY_SOCKET protocol tests.
+# Start a minimal AF_UNIX datagram receiver for NOTIFY_SOCKET protocol tests.
 # Requires python3; prints one received datagram per line to $out.
 NOTIFY_RECV_PID=""
 start_notify_receiver() {
   local path="$1" out="$2" duration="${3:-4}"
   rm -f "$path"
-  python3 - "$path" "$duration" >"$out" 2>"$out.err" <<'PY' &
-import socket, sys, time, os
-path = sys.argv[1]
-sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-try:
-    sock.bind(path)
-    sock.settimeout(0.2)
-    end = time.time() + float(sys.argv[2])
-    while time.time() < end:
-        try:
-            data = sock.recv(1024)
-        except socket.timeout:
-            continue
-        except OSError:
-            break
-        if not data:
-            break
-        print(data.decode(errors="replace"), flush=True)
-finally:
-    sock.close()
-    try:
-        os.unlink(path)
-    except FileNotFoundError:
-        pass
-PY
+  python3 "$TEST_DIR/notify_receiver.py" "$path" "$duration" \
+    >"$out" 2>"$out.err" &
   NOTIFY_RECV_PID=$!
   for ((i = 0; i < 50; i++)); do
     [[ -S "$path" ]] && return 0

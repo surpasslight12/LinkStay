@@ -246,7 +246,8 @@ systemd/
 └── linkstay.conf       # /etc/linkstay.conf 示例
 tests/
 ├── unit.c              # 单元断言
-├── run_tests.sh        # shell 套件入口与全局 notify 接收器
+├── run_tests.sh        # shell 套件入口
+├── notify_receiver.py  # NOTIFY_SOCKET 测试接收器
 ├── lib.sh              # 断言、进程、notify 辅助
 ├── config.sh           # 环境配置与 systemd-only 启动
 ├── live.sh             # 实网 ICMP、首次探测丢弃、信号、阈值

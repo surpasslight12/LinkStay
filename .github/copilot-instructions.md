@@ -393,11 +393,13 @@ src/addr.h / .c             IP literal parsing
 src/config.h / .c           environment configuration
 src/loop.h / .c             poll/timer/signalfd loop
 src/icmp.h / .c             ICMP transport
+src/action.h / .c           shutdown action execution
 src/notify.h / .c           sd_notify channel
 src/stats.h / .c            probe statistics
 src/app.c                   process entry and assembly
 tests/unit.c                unit tests for base/addr/log/loop/stats/config
-tests/run_tests.sh          shell-suite entry point and global notify receiver
+tests/run_tests.sh          shell-suite entry point
+tests/notify_receiver.py    AF_UNIX datagram receiver for NOTIFY_SOCKET tests
 tests/lib.sh                assertions, process/NOTIFY helpers
 tests/config.sh             environment/validation/systemd-only cases
 tests/live.sh               live ICMP, warm-up, signals, threshold cases
