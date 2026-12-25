@@ -1,6 +1,5 @@
 /*
- * base.c — dependency-free foundation: unified error type, monotonic clock,
- * duration formatting. No state, no configuration, no I/O beyond the clock.
+ * base.c — error formatting, monotonic clock, and duration formatting.
  */
 
 #include "base.h"

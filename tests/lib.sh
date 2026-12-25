@@ -149,7 +149,6 @@ await() {
   rm -f "$SPAWN_OUT" "$SPAWN_ERR"
 }
 
-
 # Start a minimal AF_UNIX datagram receiver for NOTIFY_SOCKET protocol tests.
 # Requires python3; prints one received datagram per line to $out.
 NOTIFY_RECV_PID=""

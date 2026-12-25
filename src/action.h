@@ -2,7 +2,7 @@
 #define LINKSTAY_ACTION_H
 
 /*
- * action.h — shutdown command execution and dry-run reporting.
+ * action.h — threshold action: dry-run reporting and shutdown execution.
  */
 
 #include "base.h"

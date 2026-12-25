@@ -1,6 +1,5 @@
 /*
- * addr.c — IPv4/IPv6 literal parsing for target configuration. No sockets are
- * opened here; only inet_pton() is used.
+ * addr.c — IPv4/IPv6 literal parsing for target configuration.
  */
 
 #include "addr.h"

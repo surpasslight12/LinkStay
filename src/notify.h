@@ -2,12 +2,8 @@
 #define LINKSTAY_NOTIFY_H
 
 /*
- * notify.h — sd_notify(3) channel for the systemd service manager.
- *
- * Owns the AF_UNIX datagram channel and the READY/STATUS/WATCHDOG/STOPPING
- * protocol, including the NOTIFY_SOCKET, WATCHDOG_USEC and WATCHDOG_PID
- * environment contract. The channel is required: linkstay is a systemd service,
- * so ls_notify_init() fails when NOTIFY_SOCKET is absent.
+ * notify.h — required sd_notify channel: AF_UNIX transport and the
+ * READY/STATUS/WATCHDOG/STOPPING protocol, including NOTIFY_SOCKET/WATCHDOG_*.
  */
 
 #include "base.h"
@@ -22,14 +18,12 @@ typedef struct {
   char last_status[LS_NOTIFY_STATUS_SIZE];
 } ls_notify_t;
 
-/* Connects to NOTIFY_SOCKET and reads WATCHDOG_USEC/WATCHDOG_PID. Returns false
- * with err set when the process is not running under systemd or the channel is
- * unusable. The struct is always left destroy-safe. */
+/* Connects to NOTIFY_SOCKET and reads WATCHDOG_USEC/WATCHDOG_PID; always
+ * leaves the struct destroy-safe. */
 [[nodiscard]] bool ls_notify_init(ls_notify_t *restrict notify,
                                   ls_err_t *restrict err);
 
-/* Closes the channel. Safe on a zero-initialized struct and after a failed
- * ls_notify_init(). */
+/* Closes the channel; safe on zero-initialized or failed structs. */
 void ls_notify_destroy(ls_notify_t *restrict notify);
 
 [[nodiscard]] bool ls_notify_ready(ls_notify_t *restrict notify);
@@ -38,8 +32,7 @@ void ls_notify_destroy(ls_notify_t *restrict notify);
 [[nodiscard]] bool ls_notify_stopping(ls_notify_t *restrict notify);
 [[nodiscard]] bool ls_notify_watchdog(ls_notify_t *restrict notify);
 
-/* Watchdog ping interval in milliseconds: half of WATCHDOG_USEC (systemd
- * convention), or 0 when the watchdog is not requested. */
+/* Watchdog interval in ms: half of WATCHDOG_USEC, or 0 when disabled. */
 [[nodiscard]] uint64_t
 ls_notify_watchdog_interval_ms(const ls_notify_t *restrict notify);
 

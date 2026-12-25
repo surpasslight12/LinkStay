@@ -1,7 +1,6 @@
 /*
- * icmp.c — raw-socket ICMP transport: socket setup, best-effort BPF filter,
- * echo request construction, and reply matching. Transport only: it owns no
- * timers, statistics, configuration, or address parsing.
+ * icmp.c — raw-socket ICMP transport: setup, best-effort BPF, echo
+ * construction, and reply matching.
  */
 
 #include "icmp.h"

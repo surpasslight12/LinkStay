@@ -1,7 +1,6 @@
 /*
- * loop.c — poll(2) event loop: fixed fd slots, absolute-deadline timer slots,
- * and an integrated signalfd channel. Knows nothing about probes, ICMP, or
- * configuration.
+ * loop.c — fixed-capacity poll(2) loop with absolute-deadline timers and an
+ * optional signalfd channel.
  */
 
 #include "loop.h"

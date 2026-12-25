@@ -1,6 +1,6 @@
 /*
- * action.c — shutdown command execution: fixed systemctl invocation, stdio
- * isolation, bounded observation, and child reaping.
+ * action.c — fixed systemctl invocation, stdio isolation, bounded child
+ * observation, and reaping.
  */
 
 #include "action.h"

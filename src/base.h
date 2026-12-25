@@ -2,15 +2,12 @@
 #define LINKSTAY_BASE_H
 
 /*
- * base.h — dependency-free foundation: program identity, exit codes, the
- * unified error type, monotonic clock, saturating math, and duration
- * formatting. Everything here is stateless; leveled logging lives in log.h and
- * IP literal parsing in addr.h.
+ * base.h — dependency-free foundation: identity, errors, monotonic clock,
+ * saturating math, and formatting.
  */
 
-/* C23 is a hard requirement: the code relies on bool/nullptr/static_assert/
- * alignas being keywords, on [[maybe_unused]], and on <stdckdint.h>.
- * 202000L covers the C23 draft level advertised by supported compilers. */
+/* C23 keywords and <stdckdint.h> are required; 202000L covers supported
+ * compilers' C23 mode. */
 #if !defined(__STDC_VERSION__) || __STDC_VERSION__ < 202000L
 #error "linkstay requires C23; build with -std=c23 (see the Makefile)"
 #endif
@@ -21,12 +18,10 @@
 #define LS_VERSION "1.0"
 #define LS_PROGRAM_NAME "linkstay"
 
-/* Path to the shutdown command; validated during configuration loading
- * and used to trigger the real poweroff (app.c). */
+/* Fixed shutdown command path; validated by config.c and used by action.c. */
 #define LS_SYSTEMCTL_PATH "/usr/bin/systemctl"
 
-/* Time unit conversion constants (integers); modules derive any float
- * conversions they need from these. */
+/* Integer time-unit conversions; float conversions derive from these. */
 #define LS_NS_PER_MS UINT64_C(1000000)  /* nanoseconds per millisecond */
 #define LS_NS_PER_SEC UINT64_C(1000000000) /* nanoseconds per second */
 #define LS_US_PER_MS UINT64_C(1000)     /* microseconds per millisecond */
@@ -38,9 +33,7 @@
 
 #define LS_ARRAY_LEN(arr) (sizeof(arr) / sizeof((arr)[0]))
 
-/* Branch hints use the GCC/Clang __builtin_expect builtin. Vendor attributes
- * such as [[gnu::cold]] and [[gnu::format]] are standard C23 attribute syntax
- * with an implementation-defined namespace. */
+/* GCC/Clang branch hints. */
 #define LS_UNLIKELY(x) __builtin_expect(!!(x), 0)
 #define LS_LIKELY(x) __builtin_expect(!!(x), 1)
 
@@ -64,24 +57,20 @@ typedef struct {
   return b > UINT64_MAX - a ? UINT64_MAX : a + b;
 }
 
-/* Saturating multiplication; used where derived durations could overflow. */
+/* Saturating multiplication. */
 [[nodiscard]] static inline uint64_t ls_mul_sat(uint64_t a, uint64_t b) {
   return b != 0 && a > UINT64_MAX / b ? UINT64_MAX : a * b;
 }
 
 /* ---- Duration formatting ---- */
 
-/* Formats a millisecond duration compactly: whole seconds as "<n>s",
- * otherwise "<n>ms". Always NUL-terminates. */
+/* Formats milliseconds as "<n>s" for whole seconds, otherwise "<n>ms". */
 void ls_format_duration(uint64_t ms, char *buf, size_t size);
 
-/* Formats a latency in milliseconds, keeping sub-millisecond detail instead of
- * rounding fast links to "0.00ms": "0.032ms", "23.45ms", "150.3ms". Negative
- * input is clamped to zero. */
+/* Formats latency with sub-millisecond detail; negative/NaN clamp to zero. */
 void ls_format_latency(double ms, char *buf, size_t size);
 
-/* Formats an elapsed second count as the shortest exact d/h/m/s form:
- * "45s", "2m5s", "1h1m40s", "3d2h1m5s". Always NUL-terminates. */
+/* Formats seconds as the shortest exact d/h/m/s form. */
 void ls_format_uptime(uint64_t seconds, char *buf, size_t size);
 
 #endif /* LINKSTAY_BASE_H */

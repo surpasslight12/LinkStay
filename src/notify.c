@@ -1,6 +1,5 @@
 /*
- * notify.c — sd_notify channel setup and message sending. No policy: the
- * caller decides when READY/STATUS/WATCHDOG/STOPPING are appropriate.
+ * notify.c — sd_notify channel setup, dedup, and message sending.
  */
 
 #include "notify.h"

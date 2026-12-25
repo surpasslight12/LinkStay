@@ -1,14 +1,8 @@
 #ifndef LINKSTAY_LOG_H
 #define LINKSTAY_LOG_H
 
-/*
- * log.h — leveled logging to stderr for journald.
- *
- * The only module in the project that writes log output. Callers own an
- * ls_log_t and pass it by pointer; the per-level inline wrappers compare the
- * configured level before touching varargs, so a disabled line costs one
- * comparison at the call site. Lines carry no timestamp: journald adds one.
- */
+/* log.h — leveled stderr logging for journald; the only log writer. Lines
+ * carry no timestamp. */
 
 #include "base.h"
 
@@ -36,6 +30,7 @@ void ls_log_va(const ls_log_t *restrict log, ls_log_level_t level,
                const char *restrict fmt, va_list ap);
 const char *ls_log_level_name(ls_log_level_t level);
 
+/* Inline wrappers filter before varargs; disabled lines cost one comparison. */
 #define LS_DEFINE_LOGGER(name, lvl, attrs)                                     \
   [[gnu::format(printf, 2, 3)]] attrs                                          \
   static inline void name(const ls_log_t *restrict log,                        \

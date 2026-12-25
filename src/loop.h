@@ -2,15 +2,11 @@
 #define LINKSTAY_LOOP_H
 
 /*
- * loop.h — minimal single-threaded event loop.
+ * loop.h — fixed-capacity poll(2) loop with timer slots and an opt-in signalfd
+ * channel. Registration is one-shot up front.
  *
- * Fixed-capacity fd slots and timer slots over poll(2), plus an integrated
- * signalfd channel. No allocation, no dynamic registration removal: callers
- * register everything up front and then run the loop.
- *
- * Timer contract: when a timer fires, its callback MUST either re-arm the
- * timer (ls_timer_step for periodic work) or disarm it (ls_timer_disarm),
- * otherwise the loop would spin on the still-elapsed timer.
+ * Timer callbacks MUST re-arm (ls_timer_step) or disarm (ls_timer_disarm);
+ * otherwise the loop spins on the elapsed timer.
  */
 
 #include "base.h"
@@ -36,9 +32,7 @@ typedef struct {
   void *userdata;
 } ls_timer_t;
 
-/* The loop owns its slot arrays; every field is private to loop.c. Callbacks
- * and the embedding layer observe and control the loop only through the
- * ls_loop_* / ls_timer_* API. */
+/* Private to loop.c; callers use the ls_loop_* / ls_timer_* API. */
 struct ls_loop {
   const ls_log_t *log;
   uint64_t now_ms;
@@ -67,23 +61,21 @@ struct ls_loop {
                                 ls_err_t *restrict err);
 void ls_loop_destroy(ls_loop_t *restrict loop);
 
-/* Blocks the given signals process-wide and routes them through a signalfd
- * into `cb`. Must be called at most once per loop. */
+/* Blocks signals process-wide and routes them through signalfd into cb.
+ * Call at most once per loop. */
 [[nodiscard]] bool ls_loop_watch_signals(ls_loop_t *restrict loop,
                                          const int *restrict signals,
                                          size_t count, ls_signal_cb_t cb,
                                          void *userdata,
                                          ls_err_t *restrict err);
 
-/* Registers a non-blocking fd for POLLIN dispatch. Set critical=true for
- * fds whose error (POLLERR/POLLHUP/POLLNVAL) should stop the loop
- * (e.g. signalfd); non-critical fd errors are logged but tolerated. */
+/* Registers a non-blocking fd for POLLIN. critical=true stops the loop on
+ * POLLERR/POLLHUP/POLLNVAL; non-critical errors are logged and tolerated. */
 [[nodiscard]] bool ls_loop_add_fd(ls_loop_t *restrict loop, int fd,
                                   ls_fd_cb_t cb, void *userdata, bool critical,
                                   ls_err_t *restrict err);
 
-/* Claims a timer slot (initially disarmed). Returns false and sets err
- * when the timer slot array is full or arguments are invalid. */
+/* Claims a disarmed timer slot; sets err when full or invalid. */
 [[nodiscard]] bool ls_loop_add_timer(ls_loop_t *restrict loop,
                                      ls_timer_cb_t cb, void *userdata,
                                      ls_timer_t **restrict out,
@@ -94,8 +86,7 @@ void ls_loop_destroy(ls_loop_t *restrict loop);
 
 void ls_loop_stop(ls_loop_t *restrict loop, int exit_code);
 
-/* True once ls_loop_stop() was called, including from inside a callback, so a
- * callback can detect that a fatal error already stopped the loop. */
+/* True once ls_loop_stop() was called, including from a callback. */
 [[nodiscard]] static inline bool ls_loop_stopping(const ls_loop_t *loop) {
   return loop->stopping;
 }
@@ -120,9 +111,8 @@ static inline void ls_timer_arm_after(ls_timer_t *t, uint64_t base_ms,
   t->deadline_ms = ls_add_sat(base_ms, delta_ms);
 }
 
-/* Steps a periodic timer: keeps the original phase when possible, but never
- * schedules into the past. A zero interval disarms the timer instead of
- * re-arming it at `now_ms`, which would spin the loop forever. */
+/* Steps a periodic timer, preserving phase when possible and never
+ * scheduling into the past; zero interval disarms. */
 static inline void ls_timer_step(ls_timer_t *t, uint64_t interval_ms,
                                  uint64_t now_ms) {
   if (interval_ms == 0) {

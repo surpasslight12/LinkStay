@@ -1,11 +1,7 @@
 /*
- * app.c — process entry and application assembly: probe scheduling, threshold
- * policy, startup/shutdown banners, and main().
- *
- * Sections are ordered so every helper is defined before its first use: no
- * forward declarations are needed. Everything here is private except main().
- * Mechanisms live in their own modules; this file owns policy and
- * orchestration.
+ * app.c — process entry and assembly: probe scheduling, threshold policy,
+ * banners, and main(). Helpers are defined before use; all are private except
+ * main().
  */
 
 #include "action.h"
@@ -28,7 +24,7 @@
 #define LS_PACKET_SIZE 64U
 #define LS_MAX_REPLY_DRAIN_PER_WAKEUP 32U
 
-/* Compile-time guardrails: the assembly layer relies on these capacities. */
+/* Capacity guards for app wiring. */
 static_assert(LS_PACKET_SIZE <= LS_ICMP_SEND_BUFFER_SIZE,
               "echo packet must fit in the ICMP send buffer");
 static_assert(LS_LOOP_MAX_FDS >= 2,
@@ -36,19 +32,16 @@ static_assert(LS_LOOP_MAX_FDS >= 2,
 static_assert(LS_LOOP_MAX_TIMERS >= 3,
               "app needs ping, reply, and watchdog timer slots");
 
-/* Double conversion factor for latency measurement; derived from the integer
- * unit constants in base.h so they cannot drift apart. */
+/* Milliseconds as double for latency ratios. */
 #define LS_NS_PER_MS_F ((double)LS_NS_PER_MS)
 
 /* Real poweroff with an extremely low threshold is a safety hazard. */
 #define LS_WARN_THRESHOLD_MIN_WITH_POWEROFF 3
 
 typedef struct {
-  /* Resolved configuration (copied in by app_init). */
   ls_config_t config;
   ls_log_t log;
 
-  /* Runtime state. */
   ls_stats_t stats;
   ls_icmp_t icmp;
   ls_notify_t notify;
@@ -125,8 +118,8 @@ static void probe_reset(app_t *app) {
   ls_timer_disarm(app->reply_timer);
 }
 
-/* Records one failed probe (reply timeout or rejected send) and refreshes the
- * systemd status; callers run check_threshold() afterwards. */
+/* Records a failed probe and updates systemd status; caller runs
+ * check_threshold(). */
 static void probe_failed(app_t *app, const char *reason) {
   if (app->consecutive_fails < INT_MAX) {
     app->consecutive_fails++;
@@ -192,13 +185,8 @@ static void check_threshold(app_t *app) {
   ls_loop_stop(&app->loop, LS_EXIT_SUCCESS);
 }
 
-/* Drains the ICMP socket non-blocking and processes the first matching reply
- * for the outstanding probe. Returns true when a matching reply was accepted
- * (probe state already reset and statistics recorded), false when the socket
- * is exhausted without a match.
- *
- * On receive errors this calls app_fail (which stops the loop), so the caller
- * must check ls_loop_stopping() after a false return. */
+/* Drains the ICMP socket and records the first matching reply. Returns true
+ * after a match, false when exhausted or after app_fail stopped the loop. */
 static bool drain_and_match_reply(app_t *app) {
   ls_err_t err = {};
   for (size_t i = 0; i < LS_MAX_REPLY_DRAIN_PER_WAKEUP; i++) {
@@ -215,8 +203,7 @@ static bool drain_and_match_reply(app_t *app) {
     }
     if (status == LS_ICMP_RECV_MATCHED &&
         ls_timer_armed(app->reply_timer)) {
-      /* Sub-ms latency from the fine-grained clock; guard clock failure
-       * and impossible skew by clamping to zero. */
+      /* Fine-grained clock; clock failure or skew clamps to zero. */
       uint64_t now_ns = ls_now_ns();
       double latency_ms =
           (now_ns != UINT64_MAX && app->probe_sent_ns != UINT64_MAX &&
@@ -242,9 +229,7 @@ static void on_ping_timer(ls_loop_t *loop, void *userdata) {
   app_t *app = userdata;
   uint64_t now_ms = ls_loop_now(loop);
 
-  /* Always keep the periodic schedule, but never overlap probes. The fixed
-   * 3 s timeout and minimum 5 s interval make an outstanding probe here
-   * unusual. */
+  /* Keep the periodic schedule, but never overlap probes. */
   ls_timer_step(app->ping_timer, app->config.interval_ms, now_ms);
   if (ls_timer_armed(app->reply_timer)) {
     return;
@@ -290,7 +275,6 @@ static void on_reply_timer([[maybe_unused]] ls_loop_t *loop, void *userdata) {
     return; /* drain_and_match_reply triggered a fatal error */
   }
 
-  /* Genuine timeout — no matching reply was waiting. */
   probe_reset(app);
   char timeout_str[32];
   char reason[64];
@@ -429,8 +413,6 @@ static bool app_init(app_t *app, const ls_config_t *config, ls_err_t *err) {
     ls_debug(&app->log, "systemd watchdog disabled");
   }
 
-  /* ---- Parameter safety warnings ---- */
-
   if (app->config.poweroff &&
       app->config.fail_threshold < LS_WARN_THRESHOLD_MIN_WITH_POWEROFF) {
     ls_warn(&app->log,
@@ -505,8 +487,7 @@ static int app_run(app_t *app) {
 
 /* ---- Process entry point ---- */
 
-/* Logs a fatal startup error. Before the environment resolves only the error
- * level is known; afterwards the resolved level applies. */
+/* Logs a fatal startup error at the given level. */
 static void log_fatal_error(ls_log_level_t level, const char *message) {
   ls_log_t log;
   ls_log_init(&log, level);

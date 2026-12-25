@@ -1,6 +1,5 @@
 /*
- * log.c — leveled logging to stderr, one fprintf per emitted line. journald
- * adds the timestamp, so lines carry only the level and message.
+ * log.c — leveled stderr logging; journald supplies timestamps.
  */
 
 #include "log.h"

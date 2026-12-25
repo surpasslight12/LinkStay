@@ -2,12 +2,8 @@
 #define LINKSTAY_ICMP_H
 
 /*
- * icmp.h — raw-socket ICMP transport.
- *
- * Owns echo request construction, reply matching, and the optional kernel
- * BPF filter. Zero-allocation model: send/receive buffers live inside
- * ls_icmp_t and are reused across the hot path. Address literal parsing is not
- * a transport concern and lives in addr.h.
+ * icmp.h — raw-socket ICMP transport: echo construction, reply matching, and
+ * optional BPF filtering. Packet buffers are embedded in ls_icmp_t.
  */
 
 #include "base.h"
@@ -32,11 +28,8 @@ typedef enum {
   LS_ICMP_SEND_ERROR = 2,       /* socket-level failure; fatal to the caller */
 } ls_icmp_send_status_t;
 
-/* Fields are owned by icmp.c. The assembly layer (app.c) only reads `sockfd`
- * (to poll it), `bpf_errno` (to log the filter state) and `sequence` (to
- * remember the outstanding probe), and may set `sockfd = -1` before
- * ls_icmp_open(). The private `opened` flag makes ls_icmp_close() safe on a
- * zero-initialized struct. No other field access is allowed outside icmp.c. */
+/* app.c may read sockfd/bpf_errno/sequence and set sockfd = -1 before open;
+ * other fields are private to icmp.c. `opened` makes close zero-init safe. */
 typedef struct {
   int sockfd;
   bool opened; /* internal: false for a zero-initialized struct */
@@ -44,10 +37,7 @@ typedef struct {
   uint16_t sequence;
   int bpf_errno; /* 0 when attached; otherwise the non-fatal attach failure */
 
-  /* Reused packet buffers (zero-alloc model). Send buffer aligned to 4 so
-   * casts to struct icmphdr / struct icmp6_hdr are well-defined; receive
-   * buffer sized for a full Ethernet-MTU reply and aligned to 16 for natural
-   * IP/ICMP header access. */
+  /* Reused buffers: 4-byte alignment for ICMP headers, 16 for IP headers. */
   alignas(4) uint8_t send_buf[LS_ICMP_SEND_BUFFER_SIZE];
   alignas(16) uint8_t recv_buf[LS_ICMP_RECV_BUFFER_SIZE];
 } ls_icmp_t;
@@ -61,21 +51,15 @@ static_assert(sizeof(struct icmphdr) >= 8,
                                 ls_err_t *restrict err);
 void ls_icmp_close(ls_icmp_t *restrict icmp);
 
-/* Sends one echo request; advances icmp->sequence (1..65535, never 0).
- *
- * LS_ICMP_SEND_UNREACHABLE covers transient routing/link/buffer errors
- * (ENETUNREACH, EHOSTUNREACH, ENETDOWN, EHOSTDOWN, ENETRESET, ENOBUFS,
- * EAGAIN): the probe did not get out, but the socket is fine, so callers count
- * it as a failed probe. LS_ICMP_SEND_ERROR covers socket misuse and every
- * other syscall failure and is fatal. `err` carries the detail for both
- * failure statuses. */
+/* Sends one echo request; advances sequence (1..65535, never 0).
+ * LS_ICMP_SEND_UNREACHABLE covers routing/link/buffer errors counted as a
+ * failed probe; LS_ICMP_SEND_ERROR is fatal. */
 [[nodiscard]] ls_icmp_send_status_t ls_icmp_send_echo(
     ls_icmp_t *restrict icmp, const struct sockaddr_storage *restrict dest,
     socklen_t dest_len, uint16_t identifier, size_t packet_len,
     ls_err_t *restrict err);
 
-/* Receives one packet and matches it against the expected reply.
- * Latency measurement is the caller's concern (see app.c). */
+/* Receives one packet and matches it against the expected reply. */
 [[nodiscard]] ls_icmp_recv_status_t ls_icmp_recv(
     ls_icmp_t *restrict icmp, const struct sockaddr_storage *restrict dest,
     uint16_t identifier, uint16_t expected_sequence, ls_err_t *restrict err);
