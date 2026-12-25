@@ -345,8 +345,7 @@ static bool log_startup(app_t *app) {
     return false;
   }
   (void)ls_notify_statusf(&app->notify,
-                          "Monitoring %s every %s; first probe discarded; "
-                          "poweroff %s",
+                          "Monitoring %s every %s; poweroff %s",
                           app->config.target, interval_str,
                           app->config.poweroff ? "true" : "false (dry-run)");
   return true;
