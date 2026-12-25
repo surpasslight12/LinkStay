@@ -91,7 +91,7 @@ else
   # shellcheck source=notify.sh
   . "$TEST_DIR/notify.sh"
 
-  # 5) Unreachable target with poweroff disabled reaches threshold and exits.
+  # 7) Unreachable target with poweroff disabled reaches threshold and exits.
   # The first probe is discarded, then two measured failures occur at the 5s
   # interval. Both a silent timeout (routable TEST-NET) and an immediate send
   # failure (no route in a bare namespace) must count toward the threshold.

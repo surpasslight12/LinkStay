@@ -22,10 +22,10 @@
 #define LS_SYSTEMCTL_PATH "/usr/bin/systemctl"
 
 /* Integer time-unit conversions; float conversions derive from these. */
-#define LS_NS_PER_MS UINT64_C(1000000)  /* nanoseconds per millisecond */
-#define LS_NS_PER_SEC UINT64_C(1000000000) /* nanoseconds per second */
-#define LS_US_PER_MS UINT64_C(1000)     /* microseconds per millisecond */
-#define LS_MS_PER_SEC UINT64_C(1000)    /* milliseconds per second */
+#define LS_NS_PER_MS UINT64_C(1000000)
+#define LS_NS_PER_SEC UINT64_C(1000000000)
+#define LS_US_PER_MS UINT64_C(1000)
+#define LS_MS_PER_SEC UINT64_C(1000)
 
 /* Process exit codes: everything fatal maps to LS_EXIT_FAILURE. */
 #define LS_EXIT_SUCCESS 0

@@ -18,7 +18,7 @@ ExecStart=@BINDIR@/linkstay
 
 # READY=1 is sent before the first probe. The first probe is a discarded
 # warm-up. WatchdogSec is a separate recurring deadline that starts after
-# READY=1; linkstay arms WATCHDOG=1 immediately.
+# READY=1; linkstay arms its watchdog timer before READY.
 TimeoutStartSec=30
 TimeoutStopSec=10
 WatchdogSec=30

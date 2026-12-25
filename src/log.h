@@ -1,8 +1,10 @@
 #ifndef LINKSTAY_LOG_H
 #define LINKSTAY_LOG_H
 
-/* log.h — leveled stderr logging for journald; the only log writer. Lines
- * carry no timestamp. */
+/*
+ * log.h — leveled stderr logging for journald; the only log writer. Lines
+ * carry no timestamp.
+ */
 
 #include "base.h"
 

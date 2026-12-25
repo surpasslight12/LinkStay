@@ -1,6 +1,6 @@
-# linkstay build entry points: build, release, test, unit-test, lint,
-# shellcheck, check, sanitize and install. The engineering contract for changes
-# lives in .github/copilot-instructions.md.
+# linkstay build entry points: build, release, test, lint, shellcheck, check,
+# sanitize, install and uninstall. The engineering contract for changes lives
+# in .github/copilot-instructions.md.
 CC ?= gcc
 BIN_DIR ?= bin
 SRC_DIR ?= src

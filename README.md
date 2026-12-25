@@ -4,14 +4,14 @@
 [![systemd](https://img.shields.io/badge/systemd-native-green.svg)](https://systemd.io/)
 
 **linkstay** 是一个 C23 编写的 Linux systemd 服务。它通过 raw ICMP socket
-周期探测目标 IP，连续失败达到阈值后调用 `systemctl poweroff`。服务没有
-CLI，由 systemd 管理生命周期，配置来自 unit 环境变量与
+周期探测目标 IP，连续失败达到阈值后调用 `systemctl poweroff`。服务不提供
+CLI，由 systemd 管理生命周期，配置来自内置默认值、unit 环境变量与
 `/etc/linkstay.conf`。
 
 - 回包超时固定 **3s**，探测间隔至少 **5s**；
 - 启动后立即探测，**第一次探测结果丢弃**；
 - 支持 IPv4/IPv6 字面量目标，不解析 DNS；
-- 单进程、单线程、零堆分配，stripped 二进制约 **34 KiB**；
+- 单进程、单线程、零堆分配，stripped 后约 **34 KiB**；
 - 自带 systemd 沙箱、watchdog、通知与失败关机逻辑。
 
 ## 快速开始
@@ -48,8 +48,8 @@ sudo systemctl disable --now linkstay
 ## 配置
 
 unit 先设置默认 `Environment=`，随后通过
-`EnvironmentFile=-/etc/linkstay.conf` 读取可选覆盖。所有 `LINKSTAY_*`
-变量如下：
+`EnvironmentFile=-/etc/linkstay.conf` 读取可选覆盖。服务接受的
+`LINKSTAY_*` 变量如下：
 
 | 变量 | 代码默认 | unit 默认 | 说明 |
 |------|----------|-----------|------|
@@ -93,7 +93,7 @@ sudo systemctl restart linkstay
    - `poweroff=false`：记录 dry-run 日志并退出 `0`；
    - `poweroff=true`：调用 `/usr/bin/systemctl --no-block poweroff`；观察
      子进程最多 1s，超时则终止并回收，失败时保持失败计数继续监控。
-5. socket 权限、参数或 event loop 等致命错误以退出码 `1` 退出，由
+5. socket 权限、socket 参数或 event loop 等致命错误以退出码 `1` 退出，由
    `Restart=on-failure` 重启。
 
 ## 运行要求
@@ -107,8 +107,8 @@ sudo systemctl restart linkstay
 
 ## 日志与信号
 
-stdin/stdout 丢弃，日志只写 stderr 并由 journald 收集；每行只有
-`[LEVEL] message`，没有时间戳。
+stdin 为 `/dev/null`，stdout 被丢弃，日志只写 stderr 并由 journald 收集；
+每行只有 `[LEVEL] message`，没有时间戳。
 
 | 信号 | 行为 |
 |------|------|
@@ -119,10 +119,11 @@ stdin/stdout 丢弃，日志只写 stderr 并由 journald 收集；每行只有
 ## systemd 沙箱
 
 `systemd/linkstay.service` 使用 `Type=notify`、`WatchdogSec=30`、
-`User=root` + `CapabilityBoundingSet=CAP_NET_RAW`、`NoNewPrivileges`、
-`ProtectSystem=strict`、`ProtectHome`、`PrivateTmp`、`UMask=0077`、
-`MemoryDenyWriteExecute`、内核/时钟/主机名保护、`RestrictAddressFamilies`、
-`SystemCallFilter` 以及 `MemoryMax`/`TasksMax` 限制。
+`User=root` + `CapabilityBoundingSet=CAP_NET_RAW`、`NoNewPrivileges=true`、
+`ProtectSystem=strict`、`ProtectHome=true`、`PrivateTmp=true`、`UMask=0077`、
+`MemoryDenyWriteExecute=true`、内核/时钟/主机名/控制组保护、
+`RestrictAddressFamilies`、`SystemCallFilter` 以及 `MemoryMax`/`TasksMax`
+限制。
 
 ## 测试
 
@@ -132,14 +133,14 @@ make test           # 单元 + shell（35 项通过、1 项实网跳过）
 make check          # test + lint + shellcheck + sanitize-test
 ```
 
-完整实网套件（62 项通过）需要在用户+网络命名空间中运行：
+完整套件（含实网用例，62 项通过）需要在用户+网络命名空间中运行：
 
 ```bash
 unshare -Urn --map-root-user bash -c \
   'ip link set lo up; LINKSTAY_TEST_LIVE=1 LINKSTAY_TEST_UNREACHABLE_TARGET=203.0.113.1 make test'
 ```
 
-实网套件覆盖首次探测丢弃、固定 3s 超时、5s 最小间隔、IPv4/IPv6、信号、
+完整套件覆盖首次探测丢弃、固定 3s 超时、5s 最小间隔、IPv4/IPv6、信号、
 watchdog 与 dry-run 阈值行为。
 
 ## 项目结构
@@ -185,12 +186,13 @@ systemctl cat linkstay
 | 现象 | 处理 |
 |------|------|
 | `Invalid value for LINKSTAY_INTERVAL` | 使用 `s`/`ms` 后缀且不小于 `5s`，例如 `10s` |
-| `ExecStart` 缺失或路径错误 | 重新执行 `sudo make install` 并 `daemon-reload` |
+| `ExecStart` 缺失或路径错误 | 执行 `sudo make install && sudo systemctl daemon-reload` |
 | `Cannot create ICMP socket ... Operation not permitted` | 检查容器权限或 `CAP_NET_RAW` |
 | `NOTIFY_SOCKET` 缺失/不可连接 | 通过 systemd 启动，不要直接运行二进制 |
-| `poweroff requires a systemd host` | 确认 systemctl 与 `/run/systemd/system`，或改为 dry-run |
+| `poweroff requires a systemd host` | 确认 `/usr/bin/systemctl` 与 `/run/systemd/system`，或改为 dry-run |
 
-修改配置或 unit 后先执行 `sudo systemctl reset-failed linkstay` 再启动。
+修改 unit 后执行 `sudo systemctl daemon-reload`；若服务已被启动限流，
+执行 `sudo systemctl reset-failed linkstay` 后再启动。
 
 ## 工程契约
 
